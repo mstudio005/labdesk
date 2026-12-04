@@ -4,6 +4,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+- LabDesk now opens maximized on every start (it asks again once the window is on screen) and can be moved. The window is a little smaller at its minimum, so no button is ever off the screen.
+- The Terms screen and the sign-in screen now have minimize, maximize and close buttons, and the window can be dragged by their top edge.
+- Deleting a report also removes its entry from the Analyzer list (restoring the report brings it back). A loose Analyzer result now has a DELETE button.
+
+### Added
+- Tests have a "Print interpretation on report" switch. When it is on, the interpretation of the test is printed under its results.
+
 ## [1.0.0] - First release
 
 The first public version of LabDesk.

@@ -361,8 +361,8 @@ export component AppWindow inherits Window {
     no-frame: true;
     resize-border-width: 6px;
     icon: @image-url("../assets/logo.png");
-    min-width: 1290px; min-height: 680px;
-    preferred-width: 1360px; preferred-height: 820px;
+    min-width: 1200px; min-height: 620px;
+    preferred-width: 1280px; preferred-height: 760px;
     background: Theme.bg;
     default-font-family: Theme.sans;
 
@@ -455,7 +455,7 @@ export component AppWindow inherits Window {
     in-out property <string> te-copy-q;
     in-out property <string> te-type: "Default"; in-out property <int> te-gender: 2;
     in-out property <string> te-color; in-out property <string> te-suffix; in-out property <string> te-labid; in-out property <string> te-precol;
-    in-out property <bool> te-lmp; in-out property <bool> te-idreq; in-out property <bool> te-consent; in-out property <bool> te-billing; in-out property <bool> te-nextpage; in-out property <bool> te-species;
+    in-out property <bool> te-lmp; in-out property <bool> te-idreq; in-out property <bool> te-consent; in-out property <bool> te-showinterp; in-out property <bool> te-billing; in-out property <bool> te-nextpage; in-out property <bool> te-species;
     // the add / change a field panel
     in-out property <int> fp-idx: -1; in-out property <int> fp-kind: 0;
     in-out property <string> fp-name; in-out property <string> fp-method; in-out property <string> fp-code; in-out property <string> fp-field: "Numeric"; in-out property <string> fp-unit;
@@ -578,7 +578,7 @@ export component AppWindow inherits Window {
     in property <[MachRow]> mach-list; in property <int> mach-selected: 0;
     in property <string> md-name; in property <string> md-meta; in property <string> md-status; in property <string> md-note; in property <bool> md-new: false;
     in property <[MachItemRow]> md-items; in property <[HistRow]> md-hists; in property <[CandRow]> md-cands;
-    callback mach-pick(int); callback mach-attach(int); callback mach-dismiss();
+    callback mach-pick(int); callback mach-attach(int); callback mach-dismiss(); callback mach-remove();
     in property <int> md-order: 0; in property <bool> mach-can-approve: false;
     in-out property <string> qp-name; in-out property <string> qp-age; in-out property <int> qp-gender: 0; in-out property <string> qp-phone; in-out property <string> err-qp;
     callback mach-quick(); callback mach-edit(); callback mach-print();
@@ -668,7 +668,7 @@ export component AppWindow inherits Window {
                 Rectangle { width: 14px; }
                 nav := Rectangle {
                     // the tabs share the room that is left (between 84 and 104 px each), so the window buttons always fit
-                    horizontal-stretch: 1; min-width: root.nav-names.length * 84px; max-width: root.nav-names.length * 104px;
+                    horizontal-stretch: 1; min-width: root.nav-names.length * 74px; max-width: root.nav-names.length * 104px;
                     property <length> tw: self.width / root.nav-names.length;
                     // the black marker slides to the tab you pick
                     Rectangle { x: root.nav-index * nav.tw; width: nav.tw; background: Theme.ink; animate x { duration: 320ms; easing: cubic-bezier(0.3, 0.85, 0.3, 1); } }
@@ -1318,6 +1318,7 @@ export component AppWindow inherits Window {
                                             Text { text: root.md-meta; font-size: 12px; color: Theme.muted; overflow: elide; }
                                         }
                                         if root.md-new: VerticalLayout { alignment: center; Btn { text: "DISMISS"; clicked => { root.mach-dismiss(); } } }
+                                        if root.md-order == 0: VerticalLayout { alignment: center; Btn { text: "DELETE"; tone: Theme.red; clicked => { root.mach-remove(); } } }
                                         VerticalLayout { alignment: center; StatusChip { status: root.md-status; } }
                                     }
                                 }
@@ -1619,6 +1620,7 @@ export component AppWindow inherits Window {
                                                 Field { label: "LabDesk ID"; placeholder: "optional"; text <=> root.te-labid; width: 130px; mono: true; }
                                                 VerticalLayout { alignment: end; Check { text: "Only female"; checked: root.te-gender == 1; toggled(v) => { root.te-gender = v ? 1 : 2; } } }
                                                 VerticalLayout { alignment: end; Check { text: "Only male"; checked: root.te-gender == 0; toggled(v) => { root.te-gender = v ? 0 : 2; } } }
+                                                VerticalLayout { alignment: end; Check { text: "Print interpretation on report"; checked: root.te-showinterp; toggled(v) => { root.te-showinterp = v; } } }
                                                 VerticalLayout { alignment: end; Check { text: "Only billing"; checked: root.te-billing; toggled(v) => { root.te-billing = v; } } }
                                                 VerticalLayout { alignment: end; Check { text: "Start from next page"; checked: root.te-nextpage; toggled(v) => { root.te-nextpage = v; } } }
                                                 VerticalLayout { alignment: end; Check { text: "Species"; checked: root.te-species; toggled(v) => { root.te-species = v; } } }
@@ -2645,6 +2647,17 @@ export component AppWindow inherits Window {
                 }
             }
         } }
+    }
+
+    // ---- window buttons and drag strip over the Terms and sign-in screens (the top bar is hidden under them) ----
+    if root.terms-needed || !root.signed-in: Rectangle {
+        x: 0px; y: 0px; width: root.width; height: 40px; background: transparent;
+        DragBar { down(x, y) => { root.win-drag-down(x, y); } drag(x, y) => { root.win-drag-to(x, y); } toggle => { root.win-maximize(); } }
+        HorizontalLayout { alignment: end;
+            WinBtn { kind: 0; clicked => { root.win-minimize(); } }
+            WinBtn { kind: root.win-maxed ? 2 : 1; clicked => { root.win-maximize(); } }
+            WinBtn { kind: 3; clicked => { root.win-close(); } }
+        }
     }
 
     Toast { x: 0px; y: 0px; width: root.width; height: root.height; text: root.toast-text; bad: root.toast-bad; shown: root.toast-shown; dismissed => { root.dismiss-toast(); } }

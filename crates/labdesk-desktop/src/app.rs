@@ -265,6 +265,7 @@ pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
     on!(on_mach_pick, |c, id| c.show_machine(id as i64));
     on!(on_mach_attach, |c, id| c.machine_attach(id as i64));
     on!(on_mach_dismiss, |c| c.machine_dismiss());
+    on!(on_mach_remove, |c| c.machine_remove());
     on!(on_mach_quick, |c| c.machine_quick());
     on!(on_mach_edit, |c| c.machine_open_report(false));
     on!(on_mach_print, |c| c.machine_open_report(true));
@@ -1752,7 +1753,7 @@ impl Ctl {
         ui.set_te_color(c.sample_color.as_str().into()); ui.set_te_suffix(c.barcode_suffix.as_str().into());
         ui.set_te_labid(if c.labdesk_id.is_empty() { c.extra.get("source_id").and_then(|v| v.as_str()).unwrap_or("") } else { c.labdesk_id.as_str() }.into());
         ui.set_te_lmp(c.lmp_required); ui.set_te_idreq(c.id_required); ui.set_te_consent(c.consent_form); ui.set_te_species(c.species);
-        ui.set_te_billing(c.only_billing); ui.set_te_nextpage(c.start_next_page); ui.set_te_precol(c.pre_collection.as_str().into());
+        ui.set_te_showinterp(c.show_interpretation); ui.set_te_billing(c.only_billing); ui.set_te_nextpage(c.start_next_page); ui.set_te_precol(c.pre_collection.as_str().into());
         ui.set_te_copy_q("".into());
         self.st.borrow().copy_model.set_vec(vec![]);
         { let mut st = self.st.borrow_mut(); st.tp = c.parameters.clone(); st.sel = vec![false; c.parameters.len()]; st.interp_plain = labdesk_core::report::strip_html(&c.interpretation); st.te_cfg = c.clone(); }
@@ -1870,7 +1871,7 @@ impl Ctl {
         cfg.test_type = ui.get_te_type().to_string(); cfg.sample_color = ui.get_te_color().trim().to_string(); cfg.barcode_suffix = ui.get_te_suffix().trim().to_string();
         cfg.labdesk_id = ui.get_te_labid().trim().to_string();
         cfg.lmp_required = ui.get_te_lmp(); cfg.id_required = ui.get_te_idreq(); cfg.consent_form = ui.get_te_consent(); cfg.species = ui.get_te_species();
-        cfg.only_billing = ui.get_te_billing(); cfg.start_next_page = ui.get_te_nextpage();
+        cfg.show_interpretation = ui.get_te_showinterp(); cfg.only_billing = ui.get_te_billing(); cfg.start_next_page = ui.get_te_nextpage();
         Some(TestDef { id: base.as_ref().map_or(0, |b| b.id), code, name, department: dept, sample: ui.get_te_sample().trim().to_string(), price_paise: price.unwrap_or(0), disabled: ui.get_te_state() == 1, config: cfg })
     }
     fn te_save(&self) {
@@ -2622,6 +2623,12 @@ impl Ctl {
         if oid == 0 { return; }
         self.open_order(oid);
         if print { self.print_after.set(true); self.approve(); if !self.ui().get_ap_shown() { self.print_after.set(false); } }
+    }
+    fn machine_remove(&self) {
+        let id = self.ui().get_mach_selected() as i64;
+        let actor = self.actor();
+        let r = self.st.borrow_mut().store.remove_machine_result(&actor, id);
+        match r { Ok(()) => { self.ui().set_mach_selected(0); self.toast("Deleted from the Analyzer list", false); self.refresh_machine(); } Err(e) => self.fail(e) }
     }
     fn machine_dismiss(&self) {
         let id = self.ui().get_mach_selected() as i64;

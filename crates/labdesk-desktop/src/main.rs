@@ -48,6 +48,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ctl = app::wire(&ui, store, opts);
     // open filling the screen like other programs do (the window buttons still restore it)
     ui.window().set_maximized(true);
+    // some systems ignore the request before the window is on screen, so ask again a few times once it is
+    let tries = std::rc::Rc::new(std::cell::Cell::new(0u32));
+    let timer = slint::Timer::default();
+    {
+        let w = ui.as_weak();
+        let tries = tries.clone();
+        timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(200), move || {
+            let Some(u) = w.upgrade() else { return };
+            tries.set(tries.get() + 1);
+            if !u.window().is_maximized() && !u.window().is_minimized() { u.window().set_maximized(true); u.set_win_maxed(true); }
+            else if tries.get() > 12 { }
+        });
+    }
     ui.run()?;
+    drop(timer);
     Ok(())
 }

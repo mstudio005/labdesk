@@ -59,6 +59,8 @@ pub struct TestConfig {
     #[serde(default)] pub parameters: Vec<Parameter>,
     #[serde(default)] pub comment: String,
     #[serde(default)] pub interpretation: String,
+    /// Print the interpretation under the test on the report.
+    #[serde(default)] pub show_interpretation: bool,
     #[serde(default = "both")] pub gender: String,
     #[serde(default)] pub only_billing: bool,
     #[serde(default)] pub start_next_page: bool,

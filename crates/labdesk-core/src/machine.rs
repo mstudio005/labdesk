@@ -175,8 +175,8 @@ impl Store {
 
     /// Newest first. `only_new` leaves out results that were already attached or dismissed.
     pub fn machine_inbox(&self, only_new: bool, limit: usize) -> Result<Vec<MachineEntry>> {
-        let mut st = self.conn.prepare("SELECT m.id,m.received_at,m.status,m.sample_id,m.patient_name,m.test_time,m.payload,t.order_id FROM machine_results m LEFT JOIN order_tests t ON t.id=m.order_test_id
-            WHERE (?1=0 OR m.status='New') ORDER BY m.id DESC LIMIT ?2")?;
+        let mut st = self.conn.prepare("SELECT m.id,m.received_at,m.status,m.sample_id,m.patient_name,m.test_time,m.payload,t.order_id FROM machine_results m LEFT JOIN order_tests t ON t.id=m.order_test_id LEFT JOIN orders o ON o.id=t.order_id
+            WHERE (?1=0 OR m.status='New') AND m.status<>'Removed' AND (o.id IS NULL OR o.deleted_at IS NULL) ORDER BY m.id DESC LIMIT ?2")?;
         let rows = st.query_map(params![only_new as i64, limit as i64], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, String>(6)?, r.get::<_, Option<i64>>(7)?)))?;
         let mut out = Vec::new();
         for r in rows {
@@ -243,6 +243,18 @@ impl Store {
         Ok(out)
     }
 
+    /// Take a result out of the Analyzer list. Not allowed while it belongs to a report that is still there
+    /// (delete that report first; its results then disappear from the list by themselves).
+    pub fn remove_machine_result(&mut self, actor: &Actor, id: i64) -> Result<()> {
+        allow(actor, &[Role::Admin, Role::Technician, Role::Pathologist, Role::Reception])?;
+        let live: Option<i64> = self.conn.query_row("SELECT o.id FROM machine_results m JOIN order_tests t ON t.id=m.order_test_id JOIN orders o ON o.id=t.order_id WHERE m.id=? AND m.status='Attached' AND o.deleted_at IS NULL",
+            [id], |r| r.get(0)).optional()?;
+        if let Some(o) = live { return Err(Error::Rule(format!("This result is part of report B{o:05}. Delete that report first."))); }
+        let n = self.conn.execute("UPDATE machine_results SET status='Removed' WHERE id=? AND status<>'Removed'", [id])?;
+        check(n == 1, "This result is already gone")?;
+        audit(&self.conn, actor, "machine_remove", "machine_result", id, json!({}))?;
+        Ok(())
+    }
     pub fn dismiss_machine_result(&mut self, actor: &Actor, id: i64) -> Result<()> {
         allow(actor, &[Role::Admin, Role::Technician, Role::Pathologist, Role::Reception])?;
         let n = self.conn.execute("UPDATE machine_results SET status='Dismissed' WHERE id=? AND status='New'", [id])?;

@@ -195,3 +195,22 @@ fn a_lone_end_of_report_line_never_goes_to_a_second_page() {
     let input = ReportInput { order: &order, profile: &p, letterhead: None, signature: None, use_letterhead: false };
     assert_eq!(render(&input).unwrap().pages, 1);
 }
+
+#[test]
+fn deleting_the_report_removes_its_analyzer_entry_and_restoring_brings_it_back() {
+    let (mut s, o) = lab_with_analyzer_test("Sample");
+    let id = s.save_machine_message(SAMPLE).unwrap().unwrap();
+    let c = s.machine_candidates(id).unwrap();
+    s.attach_machine_result(&admin(), id, c[0].order_test_id).unwrap();
+    assert_eq!(s.machine_inbox(false, 10).unwrap().len(), 1);
+    assert!(s.remove_machine_result(&admin(), id).is_err(), "still part of a live report");
+    s.delete_order(&admin(), o.id, "entered by mistake").unwrap();
+    assert!(s.machine_inbox(false, 10).unwrap().is_empty(), "gone from the Analyzer list with its report");
+    s.restore_order(&admin(), o.id).unwrap();
+    assert_eq!(s.machine_inbox(false, 10).unwrap().len(), 1);
+    // a loose result can be deleted by hand
+    let (mut s2, _) = lab_with_analyzer_test("Other");
+    let id2 = s2.save_machine_message(SAMPLE).unwrap().unwrap();
+    s2.remove_machine_result(&admin(), id2).unwrap();
+    assert!(s2.machine_inbox(false, 10).unwrap().is_empty());
+}

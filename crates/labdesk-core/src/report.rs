@@ -401,6 +401,21 @@ fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String)> {
                 l.y += 11.0;
             }
         }
+        let interp = if t.config.show_interpretation { strip_html(&t.config.interpretation).trim().to_string() } else { String::new() };
+        if !interp.is_empty() {
+            l.need(26.0);
+            let y = l.y + 12.0;
+            l.text(left + 4.0, y, "Interpretation:", 9.0, true, INK, Align::Left);
+            l.y += 13.0;
+            for para in interp.lines() {
+                for line in l.m.wrap(para.trim(), cw - 8.0, 8.8, false) {
+                    l.need(14.0);
+                    let y = l.y + 11.0;
+                    l.text(left + 4.0, y, line, 8.8, false, INK, Align::Left);
+                    l.y += 11.0;
+                }
+            }
+        }
         l.y += 14.0 * k;
     }
     if !o.notes.trim().is_empty() {
