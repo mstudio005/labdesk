@@ -18,6 +18,7 @@ This is a beta (test) version. New features that are still being tested are mark
 - Terms of Use and Privacy version 2: explains the photo and AI features. You are asked to agree again once.
 
 ### Changed
+- **New Home screen (BETA)**. Home now shows today's counts, the reports that need attention, quick actions (new patient, scan a report, back up now), how many new analyzer results are waiting, the "get your lab ready" steps, and a short tip. Money due is shown only to people who handle money. Nothing else in the program changed its layout.
 - Photos kept with a report are included in backups.
 
 ## [1.0.1] - Fixes

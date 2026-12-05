@@ -168,6 +168,32 @@ component CheckRow inherits Rectangle {
     ta := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
+component QuickRow inherits Rectangle {
+    in property <string> text;
+    in property <string> hint;
+    in property <string> glyph;
+    in property <brush> tone: Theme.ink;
+    callback clicked();
+    height: 52px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: Theme.quick; }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+    HorizontalLayout {
+        padding-left: 18px; padding-right: 18px; spacing: 14px;
+        Rectangle {
+            width: 28px; height: 28px; y: (parent.height - self.height) / 2; background: root.tone;
+            Text { text: root.glyph; color: white; font-size: 15px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Text { text: root.text; font-size: 14px; font-weight: 600; color: Theme.ink; }
+            Text { text: root.hint; font-size: 12px; color: Theme.muted; overflow: elide; }
+        }
+        Text { text: "→"; color: Theme.muted; font-size: 16px; vertical-alignment: center; }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+}
+
 component AttnRow inherits Rectangle {
     in property <OrderRow> o;
     in property <int> index;
@@ -401,6 +427,7 @@ export component AppWindow inherits Window {
     in property <string> stat-patients: "0"; in property <string> stat-pending: "0"; in property <string> stat-ready: "0";
     in property <string> stat-due: "₹0"; in property <string> stat-collected: "";
     in property <[OrderRow]> attention;
+    in property <string> home-backup; in property <string> home-tip-title; in property <string> home-tip-text;
     in property <bool> setup-name; in property <bool> setup-letterhead; in property <bool> setup-signature; in property <bool> setup-tests;
     property <bool> setup-all: root.setup-name && root.setup-letterhead && root.setup-signature && root.setup-tests;
 
@@ -743,7 +770,7 @@ export component AppWindow inherits Window {
                         StatCard { index: 0; label: "TODAY'S PATIENTS"; value: root.stat-patients; hint: "registered today"; tone: Theme.blue; clicked => { root.navigate(2); } }
                         StatCard { index: 1; label: "WAITING FOR RESULTS"; value: root.stat-pending; hint: "reports to complete"; tone: Theme.amber; clicked => { root.navigate(2); } }
                         StatCard { index: 2; label: "READY TO HAND OVER"; value: root.stat-ready; hint: "approved, not yet delivered"; tone: Theme.green; clicked => { root.navigate(2); } }
-                        StatCard { index: 3; label: "MONEY DUE"; value: root.stat-due; hint: root.stat-collected; tone: Theme.pink; clicked => { root.navigate(2); } }
+                        if root.can-money: StatCard { index: 3; label: "MONEY DUE"; value: root.stat-due; hint: root.stat-collected; tone: Theme.pink; clicked => { root.navigate(2); } }
                     }
                     HorizontalLayout {
                         spacing: 20px; vertical-stretch: 1;
@@ -776,20 +803,71 @@ export component AppWindow inherits Window {
                                 }
                             }
                         }
-                        if !root.setup-all: Panel {
+                        ScrollView {
                             width: 360px;
                             VerticalLayout {
-                                alignment: start;
-                                Rectangle {
-                                    height: 46px;
-                                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
-                                    HorizontalLayout { padding-left: 18px; Micro { text: "GET YOUR LAB READY"; color: Theme.ink; vertical-alignment: center; } }
+                                spacing: 16px; alignment: start;
+                                if !root.setup-all: Panel {
+                                    height: 46px + 4 * 54px;
+                                    VerticalLayout {
+                                        Rectangle {
+                                            height: 46px;
+                                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                                            HorizontalLayout { padding-left: 18px; Micro { text: "GET YOUR LAB READY"; color: Theme.ink; vertical-alignment: center; } }
+                                        }
+                                        CheckRow { text: "Lab name and address"; hint: "Printed at the top of every report"; done: root.setup-name; clicked => { root.s-tab = root.is-admin ? 0 : 5; root.navigate(3); } }
+                                        CheckRow { text: "Your letterhead"; hint: "Upload the image your lab already uses"; done: root.setup-letterhead; clicked => { root.s-tab = root.is-admin ? 1 : 5; root.navigate(3); } }
+                                        CheckRow { text: "Doctor's signature"; hint: "Appears under the report"; done: root.setup-signature; clicked => { root.s-tab = root.is-admin ? 1 : 5; root.navigate(3); } }
+                                        CheckRow { text: "Your tests and prices"; hint: "Add or import the tests your lab offers"; done: root.setup-tests; clicked => { root.s-tab = root.is-admin ? 2 : 5; root.navigate(3); } }
+                                    }
                                 }
-                                CheckRow { text: "Lab name and address"; hint: "Printed at the top of every report"; done: root.setup-name; clicked => { root.s-tab = root.is-admin ? 0 : 5; root.navigate(3); } }
-                                CheckRow { text: "Your letterhead"; hint: "Upload the image your lab already uses"; done: root.setup-letterhead; clicked => { root.s-tab = root.is-admin ? 1 : 5; root.navigate(3); } }
-                                CheckRow { text: "Doctor's signature"; hint: "Appears under the report"; done: root.setup-signature; clicked => { root.s-tab = root.is-admin ? 1 : 5; root.navigate(3); } }
-                                CheckRow { text: "Your tests and prices"; hint: "Add or import the tests your lab offers"; done: root.setup-tests; clicked => { root.s-tab = root.is-admin ? 2 : 5; root.navigate(3); } }
+                                Panel {
+                                    height: 46px + 3 * 52px;
+                                    VerticalLayout {
+                                        Rectangle {
+                                            height: 46px;
+                                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                                            HorizontalLayout { padding-left: 18px; Micro { text: "QUICK ACTIONS"; color: Theme.ink; vertical-alignment: center; } }
+                                        }
+                                        QuickRow { text: "New patient"; hint: "Register and pick the tests"; glyph: "+"; tone: Theme.blue; clicked => { root.navigate(1); } }
+                                        QuickRow { text: "Scan a paper report"; hint: "Keep a copy of an outside report"; glyph: "▣"; tone: Theme.amber; clicked => { root.navigate(7); } }
+                                        QuickRow { text: "Back up now"; hint: root.home-backup; glyph: "↓"; tone: Theme.green; clicked => { root.backup-now(); } }
+                                    }
+                                }
+                                Panel {
+                                    height: 46px + 78px;
+                                    VerticalLayout {
+                                        Rectangle {
+                                            height: 46px;
+                                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                                            HorizontalLayout { padding-left: 18px; padding-right: 18px;
+                                                Micro { text: "ANALYZER"; color: Theme.ink; vertical-alignment: center; }
+                                                Rectangle { horizontal-stretch: 1; }
+                                                Text { text: "Open →"; font-size: 12px; color: Theme.blue; vertical-alignment: center; TouchArea { clicked => { root.navigate(8); } mouse-cursor: pointer; } }
+                                            }
+                                        }
+                                        Rectangle {
+                                            height: 78px;
+                                            HorizontalLayout { padding: 18px; spacing: 14px;
+                                                Text { text: root.mach-new; font-size: 34px; font-weight: 700; color: root.mach-new > 0 ? Theme.pink : Theme.muted; vertical-alignment: center; }
+                                                VerticalLayout { alignment: center;
+                                                    Text { text: root.mach-new == 1 ? "new result from the machine" : "new results from the machine"; font-size: 13px; font-weight: 600; color: Theme.ink; }
+                                                    Text { text: root.mach-new > 0 ? "Waiting to be attached to a report" : "Nothing is waiting"; font-size: 12px; color: Theme.muted; }
+                                                }
+                                            }
+                                            TouchArea { clicked => { root.navigate(8); } mouse-cursor: pointer; }
+                                        }
+                                    }
+                                }
                             }
+                        }
+                    }
+                    Rectangle {
+                        height: 44px; background: Theme.paper; border-width: 1px; border-color: Theme.line;
+                        HorizontalLayout { padding-left: 18px; padding-right: 18px; spacing: 12px;
+                            Micro { text: "TIP"; color: Theme.blue; vertical-alignment: center; }
+                            Text { text: root.home-tip-title + "  —  " + root.home-tip-text; font-size: 12px; color: Theme.ink; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                            Text { text: "More in Help →"; font-size: 12px; color: Theme.blue; vertical-alignment: center; TouchArea { clicked => { root.s-tab = 6; root.navigate(3); } mouse-cursor: pointer; } }
                         }
                     }
                 }

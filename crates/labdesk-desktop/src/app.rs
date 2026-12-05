@@ -444,6 +444,20 @@ impl Ctl {
         ui.set_setup_letterhead(has_lh);
         ui.set_setup_signature(has_sig);
         ui.set_setup_tests(n_tests > 0);
+        const TIPS: [(&str, &str); 5] = [
+            ("Quick view", "On a report, press QUICK VIEW to see only the lines your lab uses most."),
+            ("Help is built in", "Settings, then Help: type a word like backup, bill or password to find the steps."),
+            ("Backups", "Choose a folder on another drive or a USB drive, because a backup on the same disk is lost if the disk fails."),
+            ("Analyzer", "Results from the machine wait in the Analyzer page until you attach them to a report."),
+            ("Phone photos", "Beta: send a photo from a phone to a report sheet over the lab Wi-Fi."),
+        ];
+        let day = chrono::Datelike::ordinal(&now) as usize;
+        let (tt, tx) = TIPS[day % TIPS.len()];
+        ui.set_home_tip_title(tt.into());
+        ui.set_home_tip_text(tx.into());
+        let bk = match self.st.borrow().store.last_backup() { Ok(Some(t)) => format!("Last backup: {}", fmt::when(&t)), _ => "No backup has been made yet".to_string() };
+        ui.set_home_backup(bk.into());
+        self.refresh_machine_badge();
         self.st.borrow().attention.set_vec(orders.iter().filter(|o| o.status != "Delivered").take(8).map(row_of).collect::<Vec<_>>());
     }
 
