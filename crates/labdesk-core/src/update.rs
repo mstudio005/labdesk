@@ -19,9 +19,19 @@ pub fn parse_version(v: &str) -> Option<(u32, u32, u32)> {
     Some((a, b, c))
 }
 
+/// Sorting key: numbers first, then "final beats beta" (1.1.0 is newer than 1.1.0-beta.3), then the beta number.
+fn version_key(v: &str) -> Option<(u32, u32, u32, u32, u32)> {
+    let (a, b, c) = parse_version(v)?;
+    let rest = v.trim().trim_start_matches(['v', 'V']).split_once('-').map(|x| x.1);
+    Some(match rest {
+        None => (a, b, c, 1, 0),
+        Some(r) => (a, b, c, 0, r.split(|ch: char| !ch.is_ascii_digit()).find_map(|d| d.parse().ok()).unwrap_or(0)),
+    })
+}
+
 /// True when `candidate` is a higher version than `current`. Anything unreadable is "not newer".
 pub fn is_newer(candidate: &str, current: &str) -> bool {
-    match (parse_version(candidate), parse_version(current)) { (Some(a), Some(b)) => a > b, _ => false }
+    match (version_key(candidate), version_key(current)) { (Some(a), Some(b)) => a > b, _ => false }
 }
 
 /// A release the program may download.
@@ -37,9 +47,23 @@ pub struct Release {
 /// Pick the installer from GitHub's "latest release" answer. Only files that live in `repo`'s own
 /// release downloads are accepted, drafts and pre-releases are skipped, and a release with no
 /// checksum file next to the installer is refused. Returns None when nothing newer is available.
-pub fn pick_release(json: &str, repo: &str, current: &str) -> Option<Release> {
+pub fn pick_release(json: &str, repo: &str, current: &str) -> Option<Release> { pick_release_with(json, repo, current, false) }
+
+/// For labs that chose to get beta versions: look through the newest releases (beta ones included) and take the highest.
+pub fn pick_from_list(json: &str, repo: &str, current: &str, allow_beta: bool) -> Option<Release> {
+    let list: Value = serde_json::from_str(json).ok()?;
+    let mut best: Option<Release> = None;
+    for r in list.as_array()? {
+        if let Some(rel) = pick_release_with(&r.to_string(), repo, current, allow_beta) {
+            if best.as_ref().is_none_or(|b| is_newer(&rel.version, &b.version)) { best = Some(rel); }
+        }
+    }
+    best
+}
+
+pub fn pick_release_with(json: &str, repo: &str, current: &str, allow_beta: bool) -> Option<Release> {
     let v: Value = serde_json::from_str(json).ok()?;
-    if v["draft"].as_bool().unwrap_or(false) || v["prerelease"].as_bool().unwrap_or(false) { return None; }
+    if v["draft"].as_bool().unwrap_or(false) || (v["prerelease"].as_bool().unwrap_or(false) && !allow_beta) { return None; }
     let tag = v["tag_name"].as_str()?;
     if !is_newer(tag, current) { return None; }
     let version = tag.trim_start_matches(['v', 'V']).to_string();
@@ -68,6 +92,31 @@ pub fn sha256_file(path: &Path) -> std::io::Result<String> {
     let mut buf = [0u8; 65536];
     loop { let n = f.read(&mut buf)?; if n == 0 { break; } h.update(&buf[..n]); }
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[cfg(test)]
+mod beta_tests {
+    use super::*;
+    const REPO: &str = "mstudio005/labdesk-releases";
+    fn rel(tag: &str, pre: bool) -> String {
+        let v = tag.trim_start_matches('v');
+        format!(r#"{{"tag_name":"{tag}","draft":false,"prerelease":{pre},"body":"","assets":[
+          {{"name":"LabDesk-Setup-{v}.exe","browser_download_url":"https://github.com/{REPO}/releases/download/{tag}/LabDesk-Setup-{v}.exe"}},
+          {{"name":"LabDesk-Setup-{v}.exe.sha256","browser_download_url":"https://github.com/{REPO}/releases/download/{tag}/LabDesk-Setup-{v}.exe.sha256"}}]}}"#)
+    }
+    #[test]
+    fn beta_ordering() {
+        assert!(is_newer("1.1.0", "1.1.0-beta.3") && is_newer("1.1.0-beta.2", "1.1.0-beta.1") && is_newer("1.1.0-beta.1", "1.0.9"));
+        assert!(!is_newer("1.1.0-beta.1", "1.1.0") && !is_newer("1.0.2", "1.1.0-beta.1"));
+    }
+    #[test]
+    fn only_beta_labs_are_offered_a_beta() {
+        let list = format!("[{},{},{}]", rel("v1.1.0-beta.2", true), rel("v1.1.0-beta.1", true), rel("v1.0.2", false));
+        assert_eq!(pick_from_list(&list, REPO, "1.0.1", false).unwrap().version, "1.0.2");
+        assert_eq!(pick_from_list(&list, REPO, "1.0.1", true).unwrap().version, "1.1.0-beta.2");
+        assert!(pick_from_list(&list, REPO, "1.1.0-beta.2", true).is_none());
+        assert!(pick_release(&rel("v1.1.0-beta.1", true), REPO, "1.0.1").is_none(), "the normal check never takes a beta");
+    }
 }
 
 #[cfg(test)]

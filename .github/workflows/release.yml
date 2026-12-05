@@ -75,7 +75,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
-        run: gh release create "$GITHUB_REF_NAME" dist/LabDesk-Setup-*.exe dist/LabDesk-Setup-*.exe.sha256 --title "LabDesk ${{ steps.ver.outputs.version }}" --generate-notes
+        run: |
+          pre=""; if [[ "$GITHUB_REF_NAME" == *-* ]]; then pre="--prerelease"; fi
+          gh release create "$GITHUB_REF_NAME" dist/LabDesk-Setup-*.exe dist/LabDesk-Setup-*.exe.sha256 --title "LabDesk ${{ steps.ver.outputs.version }}" --generate-notes $pre
 
       # The program looks for updates in a separate PUBLIC repository that holds only installers
       # (no source code). Create it once (mstudio005/labdesk-releases) and add a secret named
@@ -87,4 +89,7 @@ jobs:
           RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         shell: bash
-        run: gh release create "$GITHUB_REF_NAME" dist/LabDesk-Setup-*.exe dist/LabDesk-Setup-*.exe.sha256 --repo mstudio005/labdesk-releases --title "LabDesk ${{ steps.ver.outputs.version }}" --notes "LabDesk ${{ steps.ver.outputs.version }}"
+        run: |
+          # A tag with a dash (v1.1.0-beta.1) is a beta: it is marked "pre-release" so only labs that chose to get beta versions are offered it.
+          pre=""; if [[ "$GITHUB_REF_NAME" == *-* ]]; then pre="--prerelease"; fi
+          gh release create "$GITHUB_REF_NAME" dist/LabDesk-Setup-*.exe dist/LabDesk-Setup-*.exe.sha256 --repo mstudio005/labdesk-releases --title "LabDesk ${{ steps.ver.outputs.version }}" --notes "LabDesk ${{ steps.ver.outputs.version }}" $pre

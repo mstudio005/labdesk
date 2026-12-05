@@ -4,8 +4,26 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.1.0-beta.1] - Test version: Quick view, photos and AI
+
+This is a beta (test) version. New features that are still being tested are marked BETA and are switched off until you turn them on.
+
+### Added
+- **Quick view** for results. In Settings > Tests, tick "Quick" on the lines you use most (for example in Urine Routine). On the result sheet, the QUICK VIEW button then shows only those lines, so they can be filled faster. SHOW ALL LINES brings back the rest.
+- **Photo from a phone**. On a result sheet press PHOTO / AI, scan the QR code with a phone on the lab Wi-Fi, and send a photo of a machine slip or handwritten sheet. The photo can be kept with the report and looked at while typing the values.
+- **Read results from a photo with AI (BETA, off by default)**. An Admin turns it on in Settings > Photo & AI. The AI only fills a draft: every value is shown next to the photo for a person to check or change, and the doctor still approves the report. Choose your own local or self-hosted model (private), or Claude, Gemini or OpenAI (marked PRIVACY RISK, because the photo goes to that company).
+- **Privacy mode** for AI: cover the name and other personal details on the photo with black boxes before anything is sent. Full photo mode sends everything and is more accurate.
+- **Fill the patient's details from a photo** on the New patient screen (separate switch, off by default).
+- **What's new** screen after an update, and a "Get test versions (beta)" switch in Settings > Photo & AI.
+- Terms of Use and Privacy version 2: explains the photo and AI features. You are asked to agree again once.
+
+### Changed
+- Photos kept with a report are included in backups.
+
+## [1.0.1] - Fixes
+
 ### Fixed
-- LabDesk now opens maximized on every start (it asks again once the window is on screen) and can be moved. The window is a little smaller at its minimum, so no button is ever off the screen.
+- LabDesk now opens maximized on every start and can be moved. The window can be smaller, so no button is ever off the screen.
 - The Terms screen and the sign-in screen now have minimize, maximize and close buttons, and the window can be dragged by their top edge.
 - Deleting a report also removes its entry from the Analyzer list (restoring the report brings it back). A loose Analyzer result now has a DELETE button.
 

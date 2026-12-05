@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 const SCHEMA: &str = include_str!("schema.sql");
-pub(crate) const SCHEMA_VERSION: i64 = 4;
+pub(crate) const SCHEMA_VERSION: i64 = 5;
 const METHODS: [&str; 4] = ["Cash", "UPI", "Card", "Bank"];
 
 pub struct Store { pub(crate) conn: Connection, pub(crate) lock_secs: i64 }
@@ -123,6 +123,18 @@ pub(crate) fn migrate(conn: &Connection) -> Result<()> {
               payload TEXT NOT NULL,
               raw TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS machine_results_test ON machine_results(order_test_id);
+            COMMIT;")?;
+    }
+    if v < 5 {
+        // v5: photos kept with a report (machine slips, handwritten sheets).
+        conn.execute_batch("BEGIN;
+            CREATE TABLE IF NOT EXISTS report_photos(
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              order_id INTEGER NOT NULL REFERENCES orders(id),
+              created_at TEXT NOT NULL,
+              created_by TEXT NOT NULL,
+              data BLOB NOT NULL);
+            CREATE INDEX IF NOT EXISTS report_photos_order ON report_photos(order_id);
             COMMIT;")?;
     }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -768,4 +780,4 @@ impl BillPrefs {
 }
 
 /// Version of the Terms of Use and Privacy text (`TERMS.txt`). Raise it when the text changes, and everyone is asked to accept again.
-pub const TERMS_VERSION: u32 = 1;
+pub const TERMS_VERSION: u32 = 2;

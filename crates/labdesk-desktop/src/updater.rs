@@ -30,8 +30,14 @@ pub struct Pending { pub version: String, pub file: PathBuf, pub sha256: String,
 fn dir(data: &Path) -> PathBuf { data.join("updates") }
 fn pending_file(data: &Path) -> PathBuf { dir(data).join("pending.txt") }
 fn off_file(data: &Path) -> PathBuf { dir(data).join("auto-update-off") }
+fn beta_file(data: &Path) -> PathBuf { dir(data).join("beta-on") }
 fn stamp_file(data: &Path) -> PathBuf { dir(data).join("last-check.txt") }
 
+pub fn beta_enabled(data: &Path) -> bool { beta_file(data).exists() }
+pub fn set_beta(data: &Path, on: bool) {
+    let _ = std::fs::create_dir_all(dir(data));
+    if on { let _ = std::fs::write(beta_file(data), "on"); } else { let _ = std::fs::remove_file(beta_file(data)); }
+}
 pub fn auto_enabled(data: &Path) -> bool { !off_file(data).exists() }
 pub fn set_auto(data: &Path, on: bool) {
     let _ = std::fs::create_dir_all(dir(data));
@@ -61,10 +67,12 @@ fn write_pending(data: &Path, p: &Pending) {
 /// Download the newest installer if there is one. Blocking: run it on a worker thread.
 pub fn check_and_download(data: &Path, current: &str, repo: &str) -> Outcome {
     let _ = std::fs::create_dir_all(dir(data));
-    let api = format!("https://api.github.com/repos/{repo}/releases/latest");
+    let beta = beta_enabled(data);
+    let api = if beta { format!("https://api.github.com/repos/{repo}/releases?per_page=10") } else { format!("https://api.github.com/repos/{repo}/releases/latest") };
     let json = match curl(&["-H", "Accept: application/vnd.github+json", &api]) { Ok(b) => String::from_utf8_lossy(&b).into_owned(), Err(e) => return Outcome::Failed(e) };
     mark_checked(data);
-    let Some(rel) = update::pick_release(&json, repo, current) else { return Outcome::UpToDate };
+    let found = if beta { update::pick_from_list(&json, repo, current, true) } else { update::pick_release(&json, repo, current) };
+    let Some(rel) = found else { return Outcome::UpToDate };
     if let Some(p) = read_pending(data, current) { if p.version == rel.version { return Outcome::Ready(rel.version); } }
     let sha = match curl(&[&rel.sha256_url]).map(|b| String::from_utf8_lossy(&b).into_owned()).ok().and_then(|t| update::parse_sha256_file(&t)) {
         Some(s) => s, None => return Outcome::Failed("The update's checksum could not be read, so it was not installed.".into()),

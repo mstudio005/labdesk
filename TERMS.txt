@@ -1,5 +1,5 @@
 LABDESK: TERMS OF USE AND PRIVACY
-Version 1  -  November 2026
+Version 2  -  December 2026
 Author: Syed Mutaib (https://github.com/mstudio005)  -  Contact: syedmutaibnazir@gmail.com
 
 Please read this before you use LabDesk. By installing or using LabDesk you agree to it.
@@ -29,6 +29,10 @@ LabDesk does not collect your data. It has no account system and no server of it
 - WhatsApp: LabDesk opens WhatsApp Web in your browser. WhatsApp handles the message under its own terms. You press Send yourself.
 - LabDesk Bridge browser extension (optional): talks only to LabDesk on the same computer, collects nothing and sends nothing to the author.
 - Problem reports: if the program closes unexpectedly you can choose to send a short report by email. Patient names and numbers are removed. Nothing is sent unless you send it.
+- Photos from a phone (optional): when you press SHOW QR CODE, LabDesk opens a temporary door on your lab network so a phone on the same Wi-Fi can send a photo. It works only with the one-time code in the QR code, only for computers on your own network, and only until you close the photo window or 15 minutes pass. The connection on the lab Wi-Fi is not encrypted, so do not use it on a public Wi-Fi. Photos you keep are stored in the lab's database file and in its backups.
+- AI reading of photos (BETA, optional): switched off until your Admin turns it on. When a person presses READ WITH AI, the photo and the list of result lines are sent to the AI model your lab chose: either your own model on your own computer or server, or a company's cloud service (Claude, Gemini or OpenAI). A cloud service receives the photo and handles it under its own terms and its own privacy policy, and any name or detail visible on the photo goes with it unless a person covered it in Privacy mode. Those services are marked PRIVACY RISK in LabDesk. The author never receives the photo or the answer. The API key is yours, is kept in a separate file on this computer, and any cost belongs to you.
+- AI reading of the patient's details from a photo is a separate switch, also off by default. Do not photograph Aadhaar or other government ID cards.
+- The AI can make mistakes, such as a misread digit. It only fills a draft. A person must compare every value with the photo and a doctor must approve the report. The lab is responsible for every value it keeps.
 - The website https://labdesk.mutaib.me has its own privacy policy.
 
 5. NO WARRANTY

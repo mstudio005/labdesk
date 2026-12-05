@@ -31,6 +31,8 @@ export struct CandRow { order-test-id: int, title: string, sub: string, hint: st
 export struct CountRow { name: string, times: string, last: string }
 // kind: 0 = a visit, 1 = a test done at that visit.  tone: 0 plain, 1 green, 2 amber, 3 red
 export struct TreeRow { kind: int, order-id: int, title: string, sub: string, right: string, status: string, tone: int }
+export struct AiRow { test: string, name: string, unit: string, value: string, note: string }
+export struct HideBox { x: float, y: float, w: float, h: float }
 export struct TestRow { id: int, code: string, name: string, dept: string, price: string, selected: bool }
 
 // A small drawing of one patient-box design, so the lab can pick by sight.
@@ -461,7 +463,7 @@ export component AppWindow inherits Window {
     in-out property <string> fp-name; in-out property <string> fp-method; in-out property <string> fp-code; in-out property <string> fp-field: "Numeric"; in-out property <string> fp-unit;
     in-out property <string> fp-from; in-out property <string> fp-to; in-out property <bool> fp-crit; in-out property <string> fp-clow; in-out property <string> fp-chigh;
     in-out property <string> fp-rtext; in-out property <string> fp-formula; in-out property <string> fp-options;
-    in-out property <bool> fp-required; in-out property <bool> fp-hidden; in-out property <bool> fp-omit;
+    in-out property <bool> fp-required; in-out property <bool> fp-hidden; in-out property <bool> fp-omit; in-out property <bool> fp-quick;
     in property <string> fp-range-count; in-out property <string> err-fp-name;
     // comment / interpretation / guidelines box
     in-out property <bool> ci-shown: false; in property <string> ci-title; in-out property <string> ci-text;
@@ -606,7 +608,29 @@ export component AppWindow inherits Window {
     callback bill-changed();
     callback register();
     callback value-edited(int, string);
-    callback save-draft();
+    // ---- photo window and AI ----
+    in-out property <bool> ph-shown: false;
+    in property <int> ph-stage: 0; in property <int> ph-kind: 0;
+    in property <image> ph-image; in property <bool> ph-has-image: false; in property <float> ph-aspect: 1.0; in property <string> ph-counter;
+    in property <image> ph-qr; in property <bool> ph-qr-on: false; in property <string> ph-url; in property <string> ph-status;
+    in property <bool> ph-ai-ready: false; in property <string> ph-ai-note; in property <bool> ph-ai-risk: false; in property <bool> ph-privacy: true; in property <bool> ph-busy: false;
+    in-out property <bool> ph-nothing: false;
+    in property <[HideBox]> ph-hides; in property <[AiRow]> ai-rows;
+    in property <int> r-photos: 0; in property <bool> ai-patient-ready: false;
+    callback ph-open(int); callback ph-close(); callback ph-phone(); callback ph-file(); callback ph-prev(); callback ph-next(); callback ph-delete();
+    callback ph-hide-add(float, float, float, float); callback ph-hide-undo(); callback ph-read(); callback ph-row-edited(int, string); callback ph-apply(); callback ph-keep(); callback ph-back();
+    property <float> phveil: root.ph-shown ? 1 : 0;
+    // ---- settings: photo and AI ----
+    in-out property <int> ai-on: 0; in-out property <int> ai-provider: 0; in-out property <string> ai-model; in-out property <string> ai-url; in-out property <string> ai-key;
+    in property <bool> ai-key-saved: false; in-out property <int> ai-mode: 0; in-out property <int> ai-read-patient: 0; in-out property <int> ai-delete: 0; in-out property <string> err-ai;
+    callback ai-save(); callback ai-clear-key();
+    // ---- what's new ----
+    in-out property <bool> wn-shown: false; in property <string> wn-title; in property <string> wn-text; callback wn-close();
+    in-out property <int> beta-on: 0; callback beta-changed(int);
+    property <float> wnveil: root.wn-shown ? 1 : 0;
+    changed beta-on => { root.beta-changed(root.beta-on); }
+    callback save-draft(); callback toggle-quick();
+    in property <bool> r-has-quick: false; in property <bool> r-quick: false;
     callback approve();
     callback ask-correction();
     callback confirm-correction();
@@ -821,6 +845,7 @@ export component AppWindow inherits Window {
                                         mr := TouchArea { clicked => { root.pick-patient(r.id); } mouse-cursor: pointer; }
                                     }
                                 }
+                                if root.ai-patient-ready && root.f-linked == 0: Btn { text: "FILL FROM A PHOTO (AI)"; height: 32px; clicked => { root.ph-open(1); } }
                                 PatientForm {
                                     lock-name: root.f-linked != 0; lock-gender: root.f-linked != 0;
                                     first <=> root.f-first; last <=> root.f-last; age <=> root.f-age; age-type <=> root.f-age-type; gender <=> root.f-gender;
@@ -1412,11 +1437,11 @@ export component AppWindow inherits Window {
                             padding: 18px; padding-right: 19px; spacing: 4px; alignment: start;
                             Micro { text: "SETTINGS"; color: Theme.ink; }
                             Rectangle { height: 8px; }
-                            for idx in [0, 1, 2, 3, 4, 9, 8, 5, 6, 7]: Rectangle {
-                                property <bool> shown: root.is-admin || (idx >= 5 && idx != 8 && idx != 9);
+                            for idx in [0, 1, 2, 3, 4, 9, 10, 8, 5, 6, 7]: Rectangle {
+                                property <bool> shown: root.is-admin || (idx >= 5 && idx != 8 && idx != 9 && idx != 10);
                                 height: shown ? 42px : 0px;
                                 visible: shown;
-                                SideItem { text: ["Lab details", "Report paper", "Tests", "People & passwords", "Data & backup", "My account", "Help", "About", "Integrated machines", "Email"][idx]; active: root.s-tab == idx; clicked => { root.s-tab = idx; } }
+                                SideItem { text: ["Lab details", "Report paper", "Tests", "People & passwords", "Data & backup", "My account", "Help", "About", "Integrated machines", "Email", "Photo & AI"][idx]; active: root.s-tab == idx; clicked => { root.s-tab = idx; } }
                             }
                         }
                     }
@@ -1743,6 +1768,7 @@ export component AppWindow inherits Window {
                                                 Check { text: "This parameter is required"; checked: root.fp-required; toggled(v) => { root.fp-required = v; } }
                                                 Check { text: "Don't show this parameter in report"; checked: root.fp-hidden; toggled(v) => { root.fp-hidden = v; } }
                                                 Check { text: "Omit this from DLC total"; checked: root.fp-omit; toggled(v) => { root.fp-omit = v; } }
+                                                Check { text: "Quick: show in the Quick view of the result sheet"; checked: root.fp-quick; toggled(v) => { root.fp-quick = v; } }
                                             }
                                             HorizontalLayout { spacing: 10px; alignment: end;
                                                 if root.fp-idx >= 0: Btn { text: "NEW FIELD"; clicked => { root.fp-new(); } }
@@ -1924,6 +1950,43 @@ export component AppWindow inherits Window {
                                 HorizontalLayout { Btn { text: "SAVE A PROBLEM REPORT"; clicked => { root.make-problem-report(); } } Rectangle { horizontal-stretch: 1; } }
                             }
                         } } }
+                        if root.s-tab == 10: PageIn { ScrollView { VerticalLayout { padding: 24px; spacing: 20px; alignment: start;
+                            AutoPanel {
+                                max-width: 760px;
+                                Micro { text: "PHOTO & AI  ·  BETA"; color: Theme.blue; }
+                                Text { text: "Read results from a photo"; font-size: 16px; font-weight: 700; color: Theme.ink; }
+                                Text { text: "A phone on the lab Wi-Fi (or a file on this computer) gives LabDesk a photo of a machine slip or a handwritten sheet. An AI model reads the values, LabDesk shows them next to the photo, and a person checks them. Nothing is approved by the AI: the doctor still approves every report. Everything here is OFF until you turn it on, and nothing leaves this computer unless a person presses READ WITH AI."; font-size: 12px; color: Theme.ink; wrap: word-wrap; }
+                                Seg { label: "AI reading"; options: ["Off", "On"]; index <=> root.ai-on; }
+                                Seg { label: "Which AI?"; options: ["Own / local model", "Claude", "Gemini", "OpenAI"]; index <=> root.ai-provider; }
+                                if root.ai-provider == 0: Text { text: "PRIVATE. A model that runs on this computer or on a server the lab owns (for example Ollama or any OpenAI-compatible server). The photo never goes to a company. A model that can read images is needed, and a normal lab PC may be slow and less accurate with handwriting."; font-size: 12px; color: Theme.green; wrap: word-wrap; }
+                                if root.ai-provider != 0: Rectangle {
+                                    background: Theme.red.with-alpha(0.10); border-width: 1px; border-color: Theme.red;
+                                    VerticalLayout { padding: 12px; spacing: 4px;
+                                        Text { text: "PRIVACY RISK"; font-size: 12px; font-weight: 800; color: Theme.red; }
+                                        Text { text: "This is a company's cloud service. Whatever is sent (the photo, and with it any name written on it) leaves the lab and is handled under that company's terms. Use Privacy mode below and hide the name on every photo. You are responsible for what you send, and for the cost of the key you use."; font-size: 12px; color: Theme.ink; wrap: word-wrap; }
+                                    }
+                                }
+                                if root.ai-provider == 0: Field { label: "Address of the model"; placeholder: "http://192.168.1.20:11434/v1"; text <=> root.ai-url; mono: true; }
+                                Field { label: "Model name (exactly as your provider spells it)"; placeholder: root.ai-provider == 1 ? "for example claude-sonnet-5-5" : "type the model name"; text <=> root.ai-model; mono: true; }
+                                Field { label: root.ai-key-saved ? "API key (saved. Type a new one only to replace it)" : "API key"; placeholder: root.ai-provider == 0 ? "usually not needed for your own model" : "paste your own key"; text <=> root.ai-key; password: true; }
+                                if root.ai-key-saved: Btn { text: "REMOVE THE SAVED KEY"; tone: Theme.red; height: 30px; clicked => { root.ai-clear-key(); } }
+                                Text { text: "The key is kept in its own file on this computer, protected for this Windows user. It is not in the lab database and not in backups."; font-size: 11px; color: Theme.muted; wrap: word-wrap; }
+                                Seg { label: "What is sent"; options: ["Privacy mode", "Full photo"]; index <=> root.ai-mode; }
+                                Text { text: root.ai-mode == 0 ? "Privacy mode: before sending, a person covers the name, ID and phone on the photo with black boxes. More private, a little less convenient. Handwriting may be read less well." : "Full photo: the whole photo is sent as it is. Most accurate, least private, because any name on the sheet goes with it."; font-size: 12px; color: Theme.ink; wrap: word-wrap; }
+                                Seg { label: "Read patient details from a photo at registration"; options: ["Off", "On"]; index <=> root.ai-read-patient; }
+                                Text { text: "When on, the New patient screen gets a button that fills name, age, gender and phone from a photo. Always check them before saving. Do not photograph Aadhaar or other government ID cards."; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
+                                Seg { label: "Photos after the values are confirmed"; options: ["Keep with the report", "Delete"]; index <=> root.ai-delete; }
+                                if root.err-ai != "": Text { text: root.err-ai; color: Theme.red; font-size: 13px; font-weight: 600; wrap: word-wrap; }
+                                HorizontalLayout { spacing: 10px;
+                                    Btn { text: "SAVE"; primary: true; tone: Theme.blue; clicked => { root.ai-save(); } }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                Rectangle { height: 1px; background: Theme.line; }
+                                Micro { text: "BETA UPDATES"; color: Theme.blue; }
+                                Seg { label: "Get test versions (beta) before everyone else"; options: ["No", "Yes"]; index <=> root.beta-on; }
+                                Text { text: "Beta versions are new features that are still being tested. Keep this on No unless the person who built LabDesk asked you to test one."; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
+                            }
+                        } } }
                         if root.s-tab == 9: PageIn { ScrollView { VerticalLayout { padding: 24px; spacing: 20px; alignment: start;
                             AutoPanel {
                                 max-width: 760px;
@@ -2065,6 +2128,8 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 8px; height: 36px;
                         Btn { text: "SAVE"; enabled: root.r-can-save; clicked => { root.save-draft(); } }
+                        if root.r-can-save || root.r-photos > 0: Btn { text: root.r-photos > 0 ? "PHOTOS (" + root.r-photos + ")" : "PHOTO / AI"; clicked => { root.ph-open(0); } }
+                        if root.r-has-quick: Btn { text: root.r-quick ? "SHOW ALL LINES" : "QUICK VIEW"; clicked => { root.toggle-quick(); } }
                         Btn { text: "APPROVE"; primary: true; tone: Theme.green; enabled: root.r-can-approve; clicked => { root.approve(); } }
                         Btn { text: "CORRECT"; tone: Theme.amber; enabled: root.r-can-correct; clicked => { root.ask-correction(); } }
                         Btn { text: "MARK DELIVERED"; primary: true; tone: Theme.blue; enabled: root.r-can-deliver; clicked => { root.deliver(); } }
@@ -2647,6 +2712,132 @@ export component AppWindow inherits Window {
                 }
             }
         } }
+    }
+
+    // ---------- photo window ----------
+    Rectangle {
+        x: 0px; y: 0px; width: root.width; height: root.height;
+        visible: root.phveil > 0.01; opacity: root.phveil; background: #14130f70;
+        TouchArea { }
+        VerticalLayout { alignment: center;
+            HorizontalLayout { alignment: center;
+                Rectangle {
+                    width: min(1040px, root.width - 40px); height: min(720px, root.height - 40px); y: (1 - root.phveil) * 18px;
+                    background: Theme.paper; border-width: 1px; border-color: Theme.ink;
+                    drop-shadow-blur: 34px; drop-shadow-color: #14130f50; drop-shadow-offset-y: 12px;
+                    Rectangle { y: 0px; height: 5px; background: Theme.ink; }
+                    VerticalLayout { padding: 24px; padding-top: 28px; spacing: 12px;
+                        HorizontalLayout { spacing: 10px; height: 34px;
+                            VerticalLayout { alignment: center; horizontal-stretch: 1; Text { text: root.ph-kind == 1 ? "Photo of the patient's details" : root.ph-stage == 1 ? "Check what the AI read" : "Photo of the results"; font-size: 20px; font-weight: 700; color: Theme.ink; } }
+                            Btn { text: "CLOSE"; height: 32px; clicked => { root.ph-close(); } }
+                        }
+                        HorizontalLayout { spacing: 16px; vertical-stretch: 1;
+                            // ---- the photo ----
+                            VerticalLayout { horizontal-stretch: 1; spacing: 8px;
+                                Rectangle {
+                                    vertical-stretch: 1; background: #ece9e0; border-width: 1px; border-color: Theme.line; clip: true;
+                                    if !root.ph-has-image: Text { text: "No photo yet. Scan the QR code with a phone, or choose a file from this computer."; font-size: 14px; color: Theme.muted; horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap; }
+                                    if root.ph-has-image: imgbox := Rectangle {
+                                        property <float> ar: parent.width / max(parent.height, 1px);
+                                        property <length> dw: root.ph-aspect > self.ar ? parent.width : parent.height * root.ph-aspect;
+                                        property <length> dh: root.ph-aspect > self.ar ? parent.width / root.ph-aspect : parent.height;
+                                        width: dw; height: dh; x: (parent.width - dw) / 2; y: (parent.height - dh) / 2;
+                                        Image { source: root.ph-image; width: parent.width; height: parent.height; image-fit: fill; }
+                                        for b in root.ph-hides: Rectangle { x: b.x * imgbox.width; y: b.y * imgbox.height; width: b.w * imgbox.width; height: b.h * imgbox.height; background: black; }
+                                        if drag.pressed && root.ph-stage == 0 && root.ph-privacy && root.ph-kind == 0: Rectangle {
+                                            x: min(drag.sx, drag.mouse-x); y: min(drag.sy, drag.mouse-y); width: abs(drag.mouse-x - drag.sx); height: abs(drag.mouse-y - drag.sy);
+                                            background: #00000099; border-width: 1px; border-color: white;
+                                        }
+                                        drag := TouchArea {
+                                            property <length> sx; property <length> sy;
+                                            enabled: root.ph-stage == 0 && root.ph-privacy && root.ph-kind == 0;
+                                            mouse-cursor: self.enabled ? crosshair : default;
+                                            pointer-event(e) => {
+                                                if e.kind == PointerEventKind.down { self.sx = self.mouse-x; self.sy = self.mouse-y; }
+                                                if e.kind == PointerEventKind.up && abs(self.mouse-x - self.sx) > 6px && abs(self.mouse-y - self.sy) > 6px {
+                                                    root.ph-hide-add(min(self.sx, self.mouse-x) / imgbox.width, min(self.sy, self.mouse-y) / imgbox.height, abs(self.mouse-x - self.sx) / imgbox.width, abs(self.mouse-y - self.sy) / imgbox.height);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                HorizontalLayout { spacing: 8px; height: 32px;
+                                    Btn { text: "‹"; height: 32px; enabled: root.ph-has-image; clicked => { root.ph-prev(); } }
+                                    VerticalLayout { alignment: center; Text { text: root.ph-counter; font-size: 12px; color: Theme.muted; } }
+                                    Btn { text: "›"; height: 32px; enabled: root.ph-has-image; clicked => { root.ph-next(); } }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    if root.ph-has-image && root.ph-stage == 0 && root.ph-privacy && root.ph-kind == 0: Btn { text: "UNDO BOX"; height: 32px; enabled: root.ph-hides.length > 0; clicked => { root.ph-hide-undo(); } }
+                                    if root.ph-has-image && root.ph-stage == 0: Btn { text: "DELETE THIS PHOTO"; tone: Theme.red; height: 32px; clicked => { root.ph-delete(); } }
+                                }
+                            }
+                            // ---- the controls ----
+                            VerticalLayout { width: 370px; spacing: 10px;
+                                if root.ph-stage == 0: ScrollView { vertical-stretch: 1; VerticalLayout { spacing: 10px; alignment: start; width: 345px;
+                                    Micro { text: "FROM A PHONE"; color: Theme.blue; }
+                                    if !root.ph-qr-on: Btn { text: "SHOW QR CODE FOR A PHONE"; clicked => { root.ph-phone(); } }
+                                    if root.ph-qr-on: HorizontalLayout { alignment: center; Image { source: root.ph-qr; width: 190px; height: 190px; image-rendering: pixelated; } }
+                                    if root.ph-qr-on: Text { text: root.ph-url; font-family: Theme.mono; font-size: 9px; color: Theme.muted; wrap: word-wrap; }
+                                    Text { text: root.ph-status != "" ? root.ph-status : "The phone and this computer must be on the same Wi-Fi. Windows may ask once to allow LabDesk on the private network: choose Allow."; font-size: 12px; color: Theme.ink; wrap: word-wrap; }
+                                    Btn { text: "CHOOSE A FILE FROM THIS COMPUTER"; clicked => { root.ph-file(); } }
+                                    Rectangle { height: 1px; background: Theme.line; }
+                                    Micro { text: "READ WITH AI"; color: Theme.blue; }
+                                    Text { text: root.ph-ai-note; font-size: 12px; color: root.ph-ai-risk ? Theme.red : Theme.ink; wrap: word-wrap; font-weight: root.ph-ai-risk ? 700 : 400; }
+                                    if root.ph-ai-ready && root.ph-privacy && root.ph-kind == 0: Text { text: "Drag on the photo to cover the name, ID, phone and anything personal with black boxes."; font-size: 12px; color: Theme.ink; wrap: word-wrap; }
+                                    if root.ph-ai-ready && root.ph-privacy && root.ph-kind == 0 && root.ph-hides.length == 0: Check { text: "There is nothing personal on this photo"; checked: root.ph-nothing; toggled(v) => { root.ph-nothing = v; } }
+                                    if root.ph-ai-ready: Btn { text: root.ph-busy ? "READING…" : "READ WITH AI"; primary: true; tone: Theme.blue; enabled: root.ph-has-image && !root.ph-busy; clicked => { root.ph-read(); } }
+                                    if root.ph-kind == 0: Rectangle { height: 1px; background: Theme.line; }
+                                    if root.ph-kind == 0: Btn { text: "KEEP THE PHOTO WITH THIS REPORT"; enabled: root.ph-has-image; clicked => { root.ph-keep(); } }
+                                    if root.ph-kind == 0: Text { text: "A kept photo stays with the report so it can be looked at while typing the values."; font-size: 11px; color: Theme.muted; wrap: word-wrap; }
+                                } }
+                                if root.ph-stage == 1: VerticalLayout { spacing: 8px; vertical-stretch: 1;
+                                    Text { text: "Compare every value with the photo. Change any that is wrong. Lines marked in red need a closer look. Nothing is saved or approved yet."; font-size: 12px; color: Theme.ink; wrap: word-wrap; }
+                                    ScrollView { vertical-stretch: 1;
+                                        VerticalLayout { spacing: 6px; padding-right: 8px;
+                                            for r[i] in root.ai-rows: Rectangle { height: r.note != "" ? 74px : 58px;
+                                                VerticalLayout { spacing: 2px;
+                                                    HorizontalLayout { spacing: 8px;
+                                                        Text { text: r.name + (r.unit != "" ? "  (" + r.unit + ")" : ""); font-size: 13px; font-weight: 600; color: Theme.ink; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                                        Field { width: 130px; text: r.value; mono: true; edited(t) => { root.ph-row-edited(i, t); } }
+                                                    }
+                                                    if r.note != "": Text { text: r.note; font-size: 11px; font-weight: 700; color: Theme.red; wrap: word-wrap; }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    HorizontalLayout { spacing: 8px; height: 36px;
+                                        Btn { text: "RECAPTURE"; clicked => { root.ph-back(); } }
+                                        Btn { text: "FILL THE SHEET"; primary: true; tone: Theme.green; enabled: root.ai-rows.length > 0; clicked => { root.ph-apply(); } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---------- what's new ----------
+    Rectangle {
+        x: 0px; y: 0px; width: root.width; height: root.height;
+        visible: root.wnveil > 0.01; opacity: root.wnveil; background: #14130f70;
+        TouchArea { }
+        VerticalLayout { alignment: center;
+            HorizontalLayout { alignment: center;
+                Rectangle {
+                    width: min(640px, root.width - 40px); height: min(560px, root.height - 40px); y: (1 - root.wnveil) * 18px;
+                    background: Theme.paper; border-width: 1px; border-color: Theme.ink;
+                    drop-shadow-blur: 34px; drop-shadow-color: #14130f50; drop-shadow-offset-y: 12px;
+                    Rectangle { y: 0px; height: 5px; background: Theme.ink; }
+                    VerticalLayout { padding: 26px; padding-top: 30px; spacing: 12px;
+                        Micro { text: "WHAT'S NEW"; color: Theme.blue; }
+                        Text { text: root.wn-title; font-size: 20px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
+                        ScrollView { vertical-stretch: 1; VerticalLayout { padding-right: 8px; Text { text: root.wn-text; font-size: 13px; color: Theme.ink; wrap: word-wrap; } } }
+                        HorizontalLayout { alignment: end; Btn { text: "OK, GOT IT"; primary: true; clicked => { root.wn-close(); } } }
+                    }
+                }
+            }
+        }
     }
 
     // ---- window buttons and drag strip over the Terms and sign-in screens (the top bar is hidden under them) ----

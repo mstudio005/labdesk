@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+mod photo;
+
 /// Eight made-up tests so a new lab can try the app. Not a clinical reference.
 pub const DEMO_CATALOGUE: &str = include_str!("../demo-catalogue.json");
 /// The Terms of Use and Privacy text, the same file the installer and the website show.
@@ -72,6 +74,7 @@ struct State {
     ar: Vec<ARow>,
     ci_kind: i32,
     interp_plain: String,
+    quick_view: bool,
     copy_ids: Vec<i64>,
     copy_model: Rc<VecModel<TestAdminRow>>,
     ar_model: Rc<VecModel<ARow>>,
@@ -113,11 +116,11 @@ struct State {
 #[derive(Clone, Copy)]
 enum PayTarget { Order(i64), Patient(i64) }
 
-pub struct Ctl { mail_rx: RefCell<Option<std::sync::mpsc::Receiver<MailDone>>>, mail_timer: Timer, win_drag: std::cell::Cell<(f32, f32)>, win_normal: std::cell::Cell<(f32, f32)>, upd_again: Timer, win_timer: Timer, crash_text: RefCell<String>, upd_rx: RefCell<Option<std::sync::mpsc::Receiver<updater::Outcome>>>, upd_timer: Timer, print_after: std::cell::Cell<bool>, rx: RefCell<Option<std::sync::mpsc::Receiver<String>>>, rx_timer: Timer, capture: RefCell<Option<labdesk_core::capture::Capture>>, ui: Weak<AppWindow>, st: RefCell<State>, opts: Options, toast_timer: Timer, lock_timer: Timer, backup_timer: Timer, me: RefCell<std::rc::Weak<Ctl>> }
+pub struct Ctl { ph: RefCell<photo::PhotoState>, ph_timer: Timer, ai_rx: RefCell<Option<std::sync::mpsc::Receiver<photo::AiDone>>>, ai_timer: Timer, ai_last: RefCell<(String, String)>, mail_rx: RefCell<Option<std::sync::mpsc::Receiver<MailDone>>>, mail_timer: Timer, win_drag: std::cell::Cell<(f32, f32)>, win_normal: std::cell::Cell<(f32, f32)>, upd_again: Timer, win_timer: Timer, crash_text: RefCell<String>, upd_rx: RefCell<Option<std::sync::mpsc::Receiver<updater::Outcome>>>, upd_timer: Timer, print_after: std::cell::Cell<bool>, rx: RefCell<Option<std::sync::mpsc::Receiver<String>>>, rx_timer: Timer, capture: RefCell<Option<labdesk_core::capture::Capture>>, ui: Weak<AppWindow>, st: RefCell<State>, opts: Options, toast_timer: Timer, lock_timer: Timer, backup_timer: Timer, me: RefCell<std::rc::Weak<Ctl>> }
 
 /// Connect `ui` to `store` and show the home screen. Keep the returned handle alive while the UI runs.
 pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
-    let st = State { store, user: None, pending: None, restore_file: None, doctors: Rc::new(VecModel::default()), help: Rc::new(VecModel::default()), deleted: Rc::new(VecModel::default()), te_base: None, tp: vec![], sel: vec![], te_cfg: TestConfig::default(), fp_ranges: None, ar: vec![], ci_kind: 0, interp_plain: String::new(), copy_ids: vec![], copy_model: Rc::new(VecModel::default()), ar_model: Rc::new(VecModel::default()), admin_tests: Rc::new(VecModel::default()), row_model: Rc::new(VecModel::default()), users: Rc::new(VecModel::default()), selected: BTreeSet::new(), order: None, entries: HashMap::new(),
+    let st = State { quick_view: false, store, user: None, pending: None, restore_file: None, doctors: Rc::new(VecModel::default()), help: Rc::new(VecModel::default()), deleted: Rc::new(VecModel::default()), te_base: None, tp: vec![], sel: vec![], te_cfg: TestConfig::default(), fp_ranges: None, ar: vec![], ci_kind: 0, interp_plain: String::new(), copy_ids: vec![], copy_model: Rc::new(VecModel::default()), ar_model: Rc::new(VecModel::default()), admin_tests: Rc::new(VecModel::default()), row_model: Rc::new(VecModel::default()), users: Rc::new(VecModel::default()), selected: BTreeSet::new(), order: None, entries: HashMap::new(),
         orders: Rc::new(VecModel::default()), attention: Rc::new(VecModel::default()), tests: Rc::new(VecModel::default()),
         params: Rc::new(VecModel::default()), filters: Rc::new(VecModel::default()),
         pats: Rc::new(VecModel::default()), finds: Rc::new(VecModel::default()), pat_tests: Rc::new(VecModel::default()), pat_tree: Rc::new(VecModel::default()), linked: None, matches: Rc::new(VecModel::default()), skip_match: false, pay_target: None, pat_pays: Rc::new(VecModel::default()), ap_rows: Rc::new(VecModel::default()), sm_rows: Rc::new(VecModel::default()), trends: vec![], tr_points: Rc::new(VecModel::default()), tr_names: Rc::new(VecModel::default()), sc_rows: Rc::new(VecModel::default()), mach_list: Rc::new(VecModel::default()), md_items: Rc::new(VecModel::default()), md_hists: Rc::new(VecModel::default()), md_cands: Rc::new(VecModel::default()) };
@@ -154,7 +157,7 @@ pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
     ui.set_md_cands(ModelRc::from(st.md_cands.clone()));
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     ui.set_about_path(opts.db_path.display().to_string().into());
-    let c = Rc::new(Ctl { mail_rx: RefCell::new(None), mail_timer: Timer::default(), win_drag: std::cell::Cell::new((0.0, 0.0)), win_normal: std::cell::Cell::new((1360.0, 820.0)), upd_again: Timer::default(), win_timer: Timer::default(), crash_text: RefCell::new(String::new()), upd_rx: RefCell::new(None), upd_timer: Timer::default(), print_after: std::cell::Cell::new(false), rx: RefCell::new(None), rx_timer: Timer::default(), capture: RefCell::new(None), ui: ui.as_weak(), st: RefCell::new(st), opts, toast_timer: Timer::default(), lock_timer: Timer::default(), backup_timer: Timer::default(), me: RefCell::new(std::rc::Weak::new()) });
+    let c = Rc::new(Ctl { ph: RefCell::new(photo::PhotoState::default()), ph_timer: Timer::default(), ai_rx: RefCell::new(None), ai_timer: Timer::default(), ai_last: RefCell::new((String::new(), String::new())), mail_rx: RefCell::new(None), mail_timer: Timer::default(), win_drag: std::cell::Cell::new((0.0, 0.0)), win_normal: std::cell::Cell::new((1360.0, 820.0)), upd_again: Timer::default(), win_timer: Timer::default(), crash_text: RefCell::new(String::new()), upd_rx: RefCell::new(None), upd_timer: Timer::default(), print_after: std::cell::Cell::new(false), rx: RefCell::new(None), rx_timer: Timer::default(), capture: RefCell::new(None), ui: ui.as_weak(), st: RefCell::new(st), opts, toast_timer: Timer::default(), lock_timer: Timer::default(), backup_timer: Timer::default(), me: RefCell::new(std::rc::Weak::new()) });
     *c.me.borrow_mut() = Rc::downgrade(&c);
 
     macro_rules! on { ($setter:ident, |$c:ident $(, $a:ident)*| $body:expr) => {{ let $c = c.clone(); ui.$setter(move |$($a),*| $body); }}; }
@@ -264,6 +267,25 @@ pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
     on!(on_mc_range_set, |c, i| c.mc_range_set(i));
     on!(on_mach_pick, |c, id| c.show_machine(id as i64));
     on!(on_mach_attach, |c, id| c.machine_attach(id as i64));
+    on!(on_toggle_quick, |c| { let q = { let mut st = c.st.borrow_mut(); st.quick_view = !st.quick_view; st.quick_view }; c.ui().set_r_quick(q); c.rebuild_rows(); });
+    on!(on_ph_open, |c, k| c.photo_open(k));
+    on!(on_ph_close, |c| c.photo_close());
+    on!(on_ph_phone, |c| c.photo_phone());
+    on!(on_ph_file, |c| c.photo_file());
+    on!(on_ph_prev, |c| c.photo_step(-1));
+    on!(on_ph_next, |c| c.photo_step(1));
+    on!(on_ph_delete, |c| c.photo_delete());
+    on!(on_ph_hide_add, |c, x, y, w, h| c.photo_hide_add(x, y, w, h));
+    on!(on_ph_hide_undo, |c| c.photo_hide_undo());
+    on!(on_ph_read, |c| c.photo_read());
+    on!(on_ph_row_edited, |c, i, t| c.photo_row_edited(i as usize, t.as_str()));
+    on!(on_ph_apply, |c| c.photo_apply());
+    on!(on_ph_keep, |c| c.photo_keep());
+    on!(on_ph_back, |c| c.photo_back());
+    on!(on_ai_save, |c| c.ai_save());
+    on!(on_ai_clear_key, |c| c.ai_clear_key());
+    on!(on_beta_changed, |c, v| { updater::set_beta(&c.opts.data_dir, v == 1); c.toast(if v == 1 { "Beta updates are on. LabDesk will offer test versions." } else { "Beta updates are off." }, false); });
+    on!(on_wn_close, |c| c.ui().set_wn_shown(false));
     on!(on_mach_dismiss, |c| c.machine_dismiss());
     on!(on_mach_remove, |c| c.machine_remove());
     on!(on_mach_quick, |c| c.machine_quick());
@@ -394,7 +416,7 @@ impl Ctl {
             7 => { self.scan_clear(); }
             8 => { self.refresh_machine(); }
             9 => { self.an_range(self.ui().get_an_sel().max(0)); }
-            3 => { self.load_settings(); self.refresh_admin_tests(); self.refresh_users(); self.refresh_data(); self.refresh_email(); }
+            3 => { self.load_settings(); self.refresh_admin_tests(); self.refresh_users(); self.refresh_data(); self.refresh_email(); self.refresh_ai(); }
             _ => {}
         }
     }
@@ -554,7 +576,9 @@ impl Ctl {
         }
         let ui = self.ui();
         ui.set_r_asking_reason(false);
+        { let st = self.st.borrow(); let n = st.order.as_ref().map_or(0, |o| st.store.photo_count(o.id).unwrap_or(0)); ui.set_r_photos(n as i32); }
         ui.set_page(4);
+        { let st = self.st.borrow(); let has = st.order.as_ref().map_or(false, |o| o.tests.iter().any(|t| t.config.parameters.iter().any(|p| p.quick))); ui.set_r_has_quick(has); ui.set_r_quick(st.quick_view && has); }
         self.rebuild_rows();
         self.refresh_header();
     }
@@ -571,7 +595,8 @@ impl Ctl {
                 parameter_id: p.id.clone(), value: st.entries.get(&(t.id, p.id.clone())).cloned().unwrap_or_default(), flag: String::new(), range_text: None, comment: String::new(),
                 manual: t.results.iter().any(|r| r.parameter_id == p.id && r.manual) }).collect();
             let shown = if locked { typed.clone() } else { calculate_results(&t.config.parameters, &typed) };
-            for p in t.config.parameters.iter().filter(|p| !p.hidden) {
+            let quick_only = st.quick_view && t.config.parameters.iter().any(|p| p.quick);
+            for p in t.config.parameters.iter().filter(|p| !p.hidden && (!quick_only || p.quick)) {
                 if !p.is_result_field() {
                     rows.push(ParamRow { order_test_id: t.id as i32, param_id: p.id.as_str().into(), name: p.name.as_str().into(), unit: "".into(), range: "".into(), value: "".into(), flag: "".into(), kind: 1, formula: false, locked: true, status: "".into(), choice: false });
                     continue;
@@ -1151,6 +1176,25 @@ impl Ctl {
         self.refresh_data();
         if !resumed { self.toast(&format!("Welcome, {first_name}"), false); }
         self.auto_backup();
+        self.refresh_ai_flags();
+        self.show_whats_new();
+    }
+    /// After an update, tell the lab what changed (once per version).
+    fn show_whats_new(&self) {
+        if !self.opts.use_sessions { return; }
+        let dir = self.opts.data_dir.join("updates");
+        let file = dir.join("seen-version.txt");
+        let last = std::fs::read_to_string(&file).map(|s| s.trim().to_string()).unwrap_or_else(|_| "1.0.0".into());
+        let current = updater::VERSION;
+        if last == current { return; }
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(&file, current);
+        if let Some(text) = crate::whatsnew::notes_since(crate::whatsnew::CHANGELOG, &last, current) {
+            let ui = self.ui();
+            ui.set_wn_title(format!("LabDesk is now version {current}").into());
+            ui.set_wn_text(text.into());
+            ui.set_wn_shown(true);
+        }
     }
     /// Pick up where the person left off: the saved sign-in from the last run, if it is still valid.
     fn resume_saved_sign_in(&self) {
@@ -1581,7 +1625,7 @@ impl Ctl {
         let ui = self.ui();
         ui.set_fp_idx(-1); ui.set_fp_kind(0); ui.set_fp_name("".into()); ui.set_fp_method("".into()); ui.set_fp_code("".into()); ui.set_fp_field("Numeric".into()); ui.set_fp_unit("".into());
         ui.set_fp_from("".into()); ui.set_fp_to("".into()); ui.set_fp_crit(false); ui.set_fp_clow("".into()); ui.set_fp_chigh("".into()); ui.set_fp_rtext("".into()); ui.set_fp_formula("".into());
-        ui.set_fp_options("".into()); ui.set_fp_required(false); ui.set_fp_hidden(false); ui.set_fp_omit(false); ui.set_fp_range_count("".into()); ui.set_err_fp_name("".into());
+        ui.set_fp_options("".into()); ui.set_fp_required(false); ui.set_fp_hidden(false); ui.set_fp_omit(false); ui.set_fp_quick(false); ui.set_fp_range_count("".into()); ui.set_err_fp_name("".into());
         self.st.borrow_mut().fp_ranges = None;
         self.show_rows();
     }
@@ -1593,7 +1637,7 @@ impl Ctl {
         ui.set_fp_unit(p.unit.as_str().into()); ui.set_fp_from(num_text(p.low)); ui.set_fp_to(num_text(p.high));
         ui.set_fp_crit(p.critical_low.is_some() || p.critical_high.is_some()); ui.set_fp_clow(num_text(p.critical_low)); ui.set_fp_chigh(num_text(p.critical_high));
         ui.set_fp_rtext(p.range_text.as_str().into()); ui.set_fp_formula(p.formula.as_str().into()); ui.set_fp_options(p.options.join(", ").into());
-        ui.set_fp_required(p.required); ui.set_fp_hidden(p.hidden); ui.set_fp_omit(p.omit_dlc); ui.set_err_fp_name("".into());
+        ui.set_fp_required(p.required); ui.set_fp_hidden(p.hidden); ui.set_fp_omit(p.omit_dlc); ui.set_fp_quick(p.quick); ui.set_err_fp_name("".into());
         let n = p.ranges.len() + p.gender_ranges.len();
         ui.set_fp_range_count(if n == 0 { String::new() } else { format!("{n} age / gender range(s) set. Press VIEW AGE RANGES to see or change them.") }.into());
         self.st.borrow_mut().fp_ranges = None;
@@ -1632,7 +1676,7 @@ impl Ctl {
             if (p.low, p.high) != (old.0, old.1) && rt == old.2 { rt.clear(); }
             p.range_text = rt;
             p.formula = ui.get_fp_formula().trim().to_string();
-            p.required = ui.get_fp_required(); p.hidden = ui.get_fp_hidden(); p.omit_dlc = ui.get_fp_omit();
+            p.required = ui.get_fp_required(); p.hidden = ui.get_fp_hidden(); p.omit_dlc = ui.get_fp_omit(); p.quick = ui.get_fp_quick();
             if let Some(r) = self.st.borrow().fp_ranges.clone() { p.ranges = r; p.gender_ranges.clear(); }
         }
         {

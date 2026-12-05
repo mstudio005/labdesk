@@ -40,6 +40,8 @@ pub struct Parameter {
     #[serde(default)] pub hidden: bool,
     /// Leave this line out of the differential (DLC) total.
     #[serde(default)] pub omit_dlc: bool,
+    /// Shown in the Quick view of the result sheet (the lines used most of the time).
+    #[serde(default)] pub quick: bool,
     /// The lab's own short code for this line.
     #[serde(default)] pub code: String,
     #[serde(default)] pub ranges: Vec<RangeOverlay>,
