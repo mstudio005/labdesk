@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Syed Mutaib
 
+import "fonts/Outfit-600.ttf";
+import "fonts/Outfit-700.ttf";
+import "fonts/Commissioner-400.ttf";
+import "fonts/Commissioner-600.ttf";
+import "fonts/Commissioner-700.ttf";
+import "fonts/SourceCodePro-500.ttf";
+import "fonts/SourceCodePro-700.ttf";
 import { ScrollView, TextEdit } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Padlock, Micro, PageIn, Btn, Chip, Field, Seg, StatusChip, FlagChip, StatCard, Toast, Tick, Cross, Pick, Check } from "widgets.slint";
@@ -66,7 +73,7 @@ component HeaderThumb inherits Rectangle {
 }
 
 component Panel inherits Rectangle {
-    background: Theme.paper; border-width: 1px; border-color: Theme.line;
+    background: Theme.paper; border-width: 1px; border-color: Theme.line; border-radius: 6px;
 }
 
 // A panel that is exactly as tall as what is inside it.
@@ -92,7 +99,7 @@ component VerdictBar inherits Rectangle {
     in property <int> kind; in property <string> text; in property <bool> can-open;
     callback open(); callback dismiss();
     height: 56px;
-    background: root.kind == 1 ? #1f7a4a14 : #b3261e14;
+    background: root.kind == 1 ? #006a6114 : #ba1a1a14;
     border-width: 1px; border-color: root.kind == 1 ? Theme.green : Theme.red;
     HorizontalLayout { padding: 14px; padding-top: 8px; padding-bottom: 8px; spacing: 12px;
         Text { text: root.text; horizontal-stretch: 1; font-size: 13px; font-weight: 700; color: root.kind == 1 ? Theme.green : Theme.red; vertical-alignment: center; wrap: word-wrap; }
@@ -192,6 +199,110 @@ component QuickRow inherits Rectangle {
         Text { text: "→"; color: Theme.muted; font-size: 16px; vertical-alignment: center; }
     }
     ta := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+}
+
+// A small switch shown on each part of Home while the person is customising it.
+component HideChip inherits Rectangle {
+    in property <bool> editing;
+    in property <bool> hidden;
+    callback toggled();
+    visible: root.editing;
+    width: 64px; height: 22px; border-radius: 11px;
+    background: root.hidden ? Theme.teal : Theme.ink;
+    Text { text: root.hidden ? "SHOW" : "HIDE"; color: white; font-family: Theme.mono; font-size: 10px; font-weight: 700; letter-spacing: 1px; horizontal-alignment: center; vertical-alignment: center; }
+    TouchArea { enabled: root.editing; clicked => { root.toggled(); } mouse-cursor: pointer; }
+}
+
+// A number card on the new Home screen.
+component Kpi inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <string> hint;
+    in property <string> link;
+    in property <color> tone: Theme.primary;
+    callback clicked();
+    background: ta.has-hover ? Theme.rail : Theme.paper;
+    animate background { duration: 100ms; }
+    border-width: 1px; border-color: Theme.line; border-radius: 6px;
+    VerticalLayout {
+        padding: 16px; spacing: 4px;
+        Text { text: root.label.to-uppercase(); font-size: 11px; font-weight: 600; letter-spacing: 0.8px; color: Theme.muted; }
+        Text { text: root.value; font-family: Theme.display; font-size: 34px; font-weight: 600; color: Theme.ink; }
+        Text { text: root.hint; font-size: 12px; color: Theme.muted; overflow: elide; }
+        Text { text: root.link + " →"; font-size: 12px; font-weight: 600; color: root.tone; overflow: elide; }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+}
+
+component TabBtn inherits Rectangle {
+    in property <string> text;
+    in property <int> count;
+    in property <bool> active;
+    callback clicked();
+    height: 30px; width: lab.preferred-width + 24px; border-radius: 5px;
+    background: root.active ? Theme.paper : transparent;
+    border-width: root.active ? 1px : 0px; border-color: Theme.line;
+    lab := Text { text: root.text + " (" + root.count + ")"; font-size: 12px; font-weight: root.active ? 700 : 600; color: root.active ? Theme.ink : Theme.muted; horizontal-alignment: center; vertical-alignment: center; }
+    TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+}
+
+component QTile inherits Rectangle {
+    in property <string> title;
+    in property <string> sub;
+    in property <color> tone: Theme.primary;
+    callback clicked();
+    height: 70px; border-radius: 6px; border-width: 1px; border-color: Theme.line;
+    background: ta.has-hover ? Theme.rail : Theme.paper;
+    animate background { duration: 100ms; }
+    Rectangle { x: 0; y: 12px; width: 3px; height: parent.height - 24px; background: root.tone; }
+    VerticalLayout {
+        padding-left: 16px; padding-right: 10px; alignment: center; spacing: 2px;
+        Text { text: root.title; font-size: 14px; font-weight: 700; color: Theme.ink; overflow: elide; }
+        Text { text: root.sub; font-size: 12px; color: Theme.muted; overflow: elide; }
+    }
+    ta := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+}
+
+// One row of "Needs attention": click to select, press the button to go to the next step.
+component NeedRow inherits Rectangle {
+    in property <OrderRow> o;
+    in property <bool> selected;
+    callback clicked();
+    callback act();
+    property <bool> ready: root.o.status == "Completed";
+    height: 52px;
+    background: root.selected ? Theme.rail : (ta.has-hover ? #f5f3f080 : transparent);
+    animate background { duration: 100ms; }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+    ta := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
+    HorizontalLayout {
+        padding-left: 16px; padding-right: 16px; spacing: 10px;
+        Text { width: 88px; text: root.o.code; font-family: Theme.mono; font-size: 12px; color: Theme.muted; vertical-alignment: center; overflow: elide; }
+        VerticalLayout {
+            width: 170px; alignment: center;
+            Text { text: root.o.name; font-size: 14px; font-weight: 600; color: Theme.ink; overflow: elide; }
+            Text { text: root.o.age-gender + "  ·  " + root.o.when; font-size: 11px; color: Theme.muted; overflow: elide; }
+        }
+        Text { text: root.o.tests; horizontal-stretch: 1; font-size: 13px; color: Theme.ink; vertical-alignment: center; overflow: elide; }
+        Rectangle {
+            width: 96px;
+            Rectangle {
+                height: 22px; width: pill.preferred-width + 20px; y: (parent.height - self.height) / 2; border-radius: 11px;
+                background: root.ready ? Theme.teal-tint : Theme.tint;
+                pill := Text { text: root.ready ? "Ready" : root.o.status == "Partial" ? "Partly done" : "Waiting"; font-size: 11px; font-weight: 700; color: root.ready ? #00201d : #5c2800; horizontal-alignment: center; vertical-alignment: center; }
+            }
+        }
+        Rectangle {
+            width: 120px;
+            Rectangle {
+                width: 112px; height: 30px; y: (parent.height - self.height) / 2; border-radius: 6px;
+                background: ba.has-hover ? (root.ready ? Theme.teal.darker(0.15) : Theme.primary.darker(0.15)) : (root.ready ? Theme.teal : Theme.primary);
+                animate background { duration: 100ms; }
+                Text { text: root.ready ? "Print report" : "Enter results"; color: white; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                ba := TouchArea { clicked => { root.act(); } mouse-cursor: pointer; }
+            }
+        }
+    }
 }
 
 component AttnRow inherits Rectangle {
@@ -427,6 +538,16 @@ export component AppWindow inherits Window {
     in property <string> stat-patients: "0"; in property <string> stat-pending: "0"; in property <string> stat-ready: "0";
     in property <string> stat-due: "₹0"; in property <string> stat-collected: "";
     in property <[OrderRow]> attention;
+    in-out property <[bool]> home-hidden: [false, false, false, false, false, false, false, false, false, false];
+    in-out property <bool> home-editing: false;
+    in-out property <int> home-tab: 0; in-out property <int> home-sel: -1; in-out property <int> fs-i: 0; in-out property <string> home-q;
+    in property <string> banner-text; in-out property <bool> banner-open: true; in property <string> home-sub; in property <string> home-first;
+    in property <int> home-n-all; in property <int> home-n-wait; in property <int> home-n-ready; in property <string> home-due-n; in property <int> home-tests;
+    callback home-toggle(int); callback home-reset();
+    property <[string]> fs-badge: ["Quick view", "Phone photos (beta)", "Backups", "Built-in help"];
+    property <[string]> fs-title: ["Fill results faster", "Send a photo from a phone", "Keep a safe copy on another drive", "Find the steps for any job"];
+    property <[string]> fs-text: ["In Settings, Tests, tick Quick on the lines you use most. On a result sheet, QUICK VIEW then shows only those lines.", "Press PHOTO / AI on a result sheet, scan the code with a phone on the lab Wi-Fi, and send a photo of a machine slip or a handwritten sheet.", "Choose a folder on a USB drive or in Google Drive for desktop. LabDesk makes a backup once a day while it is open.", "Open Settings, then Help, and type a word such as bill, backup or password. Every answer lists the steps."];
+    property <[string]> fs-btn: ["Open Help", "Open Help", "Backup settings", "Open Help"];
     in property <string> home-backup; in property <string> home-tip-title; in property <string> home-tip-text;
     in property <bool> setup-name; in property <bool> setup-letterhead; in property <bool> setup-signature; in property <bool> setup-tests;
     property <bool> setup-all: root.setup-name && root.setup-letterhead && root.setup-signature && root.setup-tests;
@@ -707,19 +828,19 @@ export component AppWindow inherits Window {
             HorizontalLayout {
                 padding-left: 18px; padding-right: 0px; spacing: 0px;
                 Rectangle {
-                    width: 180px;
+                    width: 150px;
                     DragBar { down(x, y) => { root.win-drag-down(x, y); } drag(x, y) => { root.win-drag-to(x, y); } toggle => { root.win-maximize(); } }
                     HorizontalLayout {
                         spacing: 11px;
-                        Image { source: @image-url("../assets/logo-64.png"); width: 32px; height: 32px; y: (parent.height - self.height) / 2; }
-                        Text { text: "LABDESK"; font-family: Theme.mono; font-size: 17px; font-weight: 800; letter-spacing: 3px; color: Theme.ink; vertical-alignment: center; }
+                        Image { source: @image-url("../assets/logo-64.png"); width: 24px; height: 24px; y: (parent.height - self.height) / 2; }
+                        Text { text: "LabDesk"; font-family: Theme.display; font-size: 18px; font-weight: 700; color: Theme.ink; vertical-alignment: center; }
                     }
                 }
                 Rectangle { width: 1px; background: Theme.line; }
                 Rectangle { width: 14px; }
                 nav := Rectangle {
                     // the tabs share the room that is left (between 84 and 104 px each), so the window buttons always fit
-                    horizontal-stretch: 1; min-width: root.nav-names.length * 74px; max-width: root.nav-names.length * 104px;
+                    horizontal-stretch: 1; min-width: root.nav-names.length * 80px; max-width: root.nav-names.length * 110px;
                     property <length> tw: self.width / root.nav-names.length;
                     // the black marker slides to the tab you pick
                     Rectangle { x: root.nav-index * nav.tw; width: nav.tw; background: Theme.ink; animate x { duration: 320ms; easing: cubic-bezier(0.3, 0.85, 0.3, 1); } }
@@ -727,7 +848,7 @@ export component AppWindow inherits Window {
                         x: i * nav.tw; width: nav.tw;
                         background: ta.has-hover && root.nav-index != i ? Theme.hover : transparent;
                         animate background { duration: Theme.quick; }
-                        Text { text: name; color: root.nav-index == i ? white : Theme.ink; font-family: Theme.mono; font-size: 11px; font-weight: 700; letter-spacing: 1.6px; horizontal-alignment: center; vertical-alignment: center; animate color { duration: 200ms; } }
+                        Text { text: name; color: root.nav-index == i ? white : Theme.ink; font-size: 11px; font-weight: 600; letter-spacing: 0.3px; horizontal-alignment: center; vertical-alignment: center; animate color { duration: 200ms; } }
                         if root.nav-pages[i] == 8 && root.mach-new > 0: Rectangle { x: parent.width - 30px; y: 10px; width: 20px; height: 18px; background: Theme.pink; border-radius: 9px;
                             Text { text: root.mach-new; color: white; font-size: 10px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; } }
                         ta := TouchArea { clicked => { root.navigate(root.nav-pages[i]); } mouse-cursor: pointer; }
@@ -754,66 +875,185 @@ export component AppWindow inherits Window {
 
             // ===== HOME =====
             if root.page == 0: PageIn {
-                VerticalLayout {
-                    padding: 28px; padding-top: 24px; spacing: 20px;
-                    HorizontalLayout {
-                        VerticalLayout {
-                            spacing: 2px; alignment: center;
-                            Text { text: root.greeting; font-size: 30px; font-weight: 700; color: Theme.ink; }
-                            Text { text: (root.lab-name != "" ? root.lab-name + "  ·  " : "") + root.today-text; font-size: 13px; color: Theme.muted; }
+                ScrollView {
+                    VerticalLayout {
+                        padding: 24px; padding-top: 20px; spacing: 16px; alignment: start;
+
+                        if root.banner-open && root.banner-text != "": Rectangle {
+                            height: 42px; background: Theme.teal-tint; border-radius: 6px;
+                            HorizontalLayout { padding-left: 16px; padding-right: 14px; spacing: 10px;
+                                Text { text: root.banner-text; horizontal-stretch: 1; font-size: 13px; font-weight: 600; color: #00201d; vertical-alignment: center; overflow: elide; }
+                                VerticalLayout { alignment: center; Cross { tone: #00201d; width: 12px; height: 12px; } }
+                            }
+                            TouchArea { clicked => { root.banner-open = false; } mouse-cursor: pointer; }
                         }
-                        Rectangle { horizontal-stretch: 1; }
-                        Btn { text: "+  NEW PATIENT"; primary: true; y: (parent.height - self.height) / 2; clicked => { root.navigate(1); } }
-                    }
-                    HorizontalLayout {
-                        spacing: 16px; height: 128px;
-                        StatCard { index: 0; label: "TODAY'S PATIENTS"; value: root.stat-patients; hint: "registered today"; tone: Theme.blue; clicked => { root.navigate(2); } }
-                        StatCard { index: 1; label: "WAITING FOR RESULTS"; value: root.stat-pending; hint: "reports to complete"; tone: Theme.amber; clicked => { root.navigate(2); } }
-                        StatCard { index: 2; label: "READY TO HAND OVER"; value: root.stat-ready; hint: "approved, not yet delivered"; tone: Theme.green; clicked => { root.navigate(2); } }
-                        if root.can-money: StatCard { index: 3; label: "MONEY DUE"; value: root.stat-due; hint: root.stat-collected; tone: Theme.pink; clicked => { root.navigate(2); } }
-                    }
-                    HorizontalLayout {
-                        spacing: 20px; vertical-stretch: 1;
-                        Panel {
-                            horizontal-stretch: 1;
+
+                        HorizontalLayout {
+                            spacing: 10px;
                             VerticalLayout {
-                                Rectangle {
-                                    height: 46px;
-                                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
-                                    HorizontalLayout {
-                                        padding-left: 18px; padding-right: 18px;
-                                        Micro { text: "NEEDS ATTENTION"; color: Theme.ink; vertical-alignment: center; }
-                                        Rectangle { horizontal-stretch: 1; }
-                                        Text { text: "View all reports →"; font-size: 12px; color: Theme.blue; vertical-alignment: center; TouchArea { clicked => { root.navigate(2); } mouse-cursor: pointer; } }
+                                spacing: 2px; alignment: center;
+                                Text { text: root.greeting + (root.home-first != "" ? ", " + root.home-first : ""); font-family: Theme.display; font-size: 26px; font-weight: 600; color: Theme.ink; overflow: elide; }
+                                Text { text: root.home-sub; font-size: 13px; color: Theme.muted; overflow: elide; }
+                            }
+                            Rectangle { horizontal-stretch: 1; min-width: 8px; }
+                            VerticalLayout { alignment: center; width: 250px;
+                                Field { placeholder: "Search name, patient ID or phone"; text <=> root.home-q; accepted => { root.pat-query = root.home-q; root.home-q = ""; root.navigate(6); } }
+                            }
+                            VerticalLayout { alignment: center; Btn { text: "IMPORT ANALYZER" + (root.mach-new > 0 ? " (" + root.mach-new + ")" : ""); clicked => { root.navigate(8); } } }
+                            VerticalLayout { alignment: center; Btn { text: root.home-editing ? "DONE" : "CUSTOMISE"; tone: root.home-editing ? Theme.teal : Theme.ink; primary: root.home-editing; clicked => { root.home-editing = !root.home-editing; } } }
+                            VerticalLayout { alignment: center; Btn { text: "+  NEW PATIENT"; primary: true; tone: Theme.primary; clicked => { root.navigate(1); } } }
+                        }
+
+                        if root.home-editing: Rectangle {
+                            height: 44px; background: Theme.tint; border-radius: 6px;
+                            HorizontalLayout { padding-left: 16px; padding-right: 10px; spacing: 12px;
+                                Text { text: "Customising Home. Press HIDE on any part you do not need, and SHOW to bring it back. Only your own screen changes."; horizontal-stretch: 1; font-size: 13px; color: #331200; vertical-alignment: center; overflow: elide; }
+                                VerticalLayout { alignment: center; Btn { text: "RESET TO DEFAULT"; height: 30px; clicked => { root.home-reset(); } } }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 16px; height: 124px;
+                            if !root.home-hidden[0] || root.home-editing: Kpi { label: "Today's patients"; value: root.stat-patients; hint: "registered today"; link: "Open patient register"; clicked => { root.navigate(6); }
+                                opacity: root.home-hidden[0] ? 0.4 : 1; HideChip { x: parent.width - self.width - 6px; y: 6px; editing: root.home-editing; hidden: root.home-hidden[0]; toggled => { root.home-toggle(0); } } }
+                            if !root.home-hidden[1] || root.home-editing: Kpi { label: "Waiting for results"; value: root.stat-pending; hint: "reports to complete"; link: "Open result entry"; clicked => { root.navigate(2); }
+                                opacity: root.home-hidden[1] ? 0.4 : 1; HideChip { x: parent.width - self.width - 6px; y: 6px; editing: root.home-editing; hidden: root.home-hidden[1]; toggled => { root.home-toggle(1); } } }
+                            if !root.home-hidden[2] || root.home-editing: Kpi { label: "Ready to hand over"; value: root.stat-ready; hint: "approved, not yet delivered"; link: "Print and deliver"; tone: Theme.teal; clicked => { root.navigate(2); }
+                                opacity: root.home-hidden[2] ? 0.4 : 1; HideChip { x: parent.width - self.width - 6px; y: 6px; editing: root.home-editing; hidden: root.home-hidden[2]; toggled => { root.home-toggle(2); } } }
+                            if root.can-money && (!root.home-hidden[3] || root.home-editing): Kpi { label: "Money due"; value: root.stat-due; hint: root.stat-collected; link: "Review unpaid bills"; tone: Theme.tertiary; clicked => { root.navigate(2); }
+                                opacity: root.home-hidden[3] ? 0.4 : 1; HideChip { x: parent.width - self.width - 6px; y: 6px; editing: root.home-editing; hidden: root.home-hidden[3]; toggled => { root.home-toggle(3); } } }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 16px;
+                            VerticalLayout {
+                                horizontal-stretch: 1; preferred-width: 3000px; min-width: 300px; max-width: 5000px; spacing: 16px; alignment: start;
+
+                                if !root.home-hidden[4] || root.home-editing: Panel {
+                                    height: 400px; opacity: root.home-hidden[4] ? 0.4 : 1;
+                                    VerticalLayout {
+                                        Rectangle {
+                                            height: 58px;
+                                            HorizontalLayout { padding-left: 18px; padding-right: 18px; spacing: 10px;
+                                                VerticalLayout { alignment: center; horizontal-stretch: 1;
+                                                    Text { text: "Needs attention"; font-family: Theme.display; font-size: 18px; font-weight: 600; color: Theme.ink; }
+                                                    Text { text: "Click a row to see its details, or press the button to go to the next step."; font-size: 12px; color: Theme.muted; overflow: elide; }
+                                                }
+                                                VerticalLayout { alignment: center; Text { text: "View all reports →"; font-size: 12px; font-weight: 600; color: Theme.primary; TouchArea { clicked => { root.navigate(2); } mouse-cursor: pointer; } } }
+                                                VerticalLayout { alignment: center; width: root.home-editing ? 70px : 0px; HideChip { editing: root.home-editing; hidden: root.home-hidden[4]; toggled => { root.home-toggle(4); } } }
+                                            }
+                                        }
+                                        Rectangle {
+                                            height: 46px;
+                                            HorizontalLayout { padding-left: 18px; padding-right: 18px; alignment: start;
+                                                VerticalLayout { alignment: center;
+                                                    Rectangle { height: 34px; width: htabs.preferred-width + 8px; background: Theme.rail; border-radius: 6px;
+                                                        htabs := HorizontalLayout { padding: 2px; spacing: 2px;
+                                                            TabBtn { text: "All"; count: root.home-n-all; active: root.home-tab == 0; clicked => { root.home-tab = 0; } }
+                                                            TabBtn { text: "Waiting for results"; count: root.home-n-wait; active: root.home-tab == 1; clicked => { root.home-tab = 1; } }
+                                                            TabBtn { text: "Ready to hand over"; count: root.home-n-ready; active: root.home-tab == 2; clicked => { root.home-tab = 2; } }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Rectangle {
+                                            height: 30px; background: Theme.rail;
+                                            HorizontalLayout { padding-left: 16px; padding-right: 16px; spacing: 10px;
+                                                Text { width: 88px; text: "REPORT"; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; color: Theme.muted; vertical-alignment: center; }
+                                                Text { width: 170px; text: "PATIENT"; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; color: Theme.muted; vertical-alignment: center; }
+                                                Text { text: "TESTS"; horizontal-stretch: 1; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; color: Theme.muted; vertical-alignment: center; }
+                                                Text { width: 96px; text: "STATUS"; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; color: Theme.muted; vertical-alignment: center; }
+                                                Text { width: 120px; text: "NEXT STEP"; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; color: Theme.muted; vertical-alignment: center; }
+                                            }
+                                        }
+                                        ScrollView {
+                                            vertical-stretch: 1;
+                                            VerticalLayout {
+                                                for o[i] in root.attention: VerticalLayout {
+                                                    if root.home-tab == 0 || (root.home-tab == 1 && o.status != "Completed") || (root.home-tab == 2 && o.status == "Completed"): NeedRow {
+                                                        o: o; selected: root.home-sel == o.id;
+                                                        clicked => { root.home-sel = o.id; }
+                                                        act => { root.open-order(o.id); }
+                                                    }
+                                                }
+                                                if (root.home-tab == 0 && root.home-n-all == 0) || (root.home-tab == 1 && root.home-n-wait == 0) || (root.home-tab == 2 && root.home-n-ready == 0): Rectangle {
+                                                    height: 150px;
+                                                    VerticalLayout { alignment: center; spacing: 6px;
+                                                        Text { text: "You're all caught up"; font-family: Theme.display; font-size: 18px; font-weight: 600; color: Theme.ink; horizontal-alignment: center; }
+                                                        Text { text: "Reports that wait for results or for hand-over will appear here."; font-size: 13px; color: Theme.muted; horizontal-alignment: center; }
+                                                        HorizontalLayout { alignment: center; Btn { text: "+  NEW PATIENT"; primary: true; tone: Theme.primary; clicked => { root.navigate(1); } } }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Rectangle {
+                                            height: 52px; background: Theme.rail;
+                                            Rectangle { height: 1px; background: Theme.line; }
+                                            HorizontalLayout { padding-left: 16px; padding-right: 16px; spacing: 12px;
+                                                if root.home-sel < 0: Text { text: "Select a row to see the patient, the tests and the amount due."; font-size: 12px; color: Theme.muted; vertical-alignment: center; horizontal-stretch: 1; }
+                                                for o in root.attention: HorizontalLayout {
+                                                    horizontal-stretch: root.home-sel == o.id ? 1 : 0;
+                                                    if root.home-sel == o.id: HorizontalLayout { spacing: 12px; horizontal-stretch: 1;
+                                                        VerticalLayout { alignment: center; horizontal-stretch: 1;
+                                                            Text { text: o.code + "   " + o.name + " (" + o.age-gender + ")" + (root.can-money && o.due != "—" ? "   ·   " + o.due + " due" : ""); font-size: 13px; font-weight: 700; color: Theme.ink; overflow: elide; }
+                                                            Text { text: o.tests; font-size: 12px; color: Theme.muted; overflow: elide; }
+                                                        }
+                                                        VerticalLayout { alignment: center; Btn { text: "OPEN REPORT"; height: 30px; clicked => { root.open-order(o.id); } } }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
-                                ScrollView {
-                                    vertical-stretch: 1;
-                                    VerticalLayout {
-                                        for o[i] in root.attention: AttnRow { o: o; index: i; clicked => { root.open-order(o.id); } }
-                                        if root.attention.length == 0: Rectangle {
-                                            height: 170px;
-                                            VerticalLayout {
-                                                alignment: center; spacing: 6px;
-                                                Text { text: "You're all caught up"; font-size: 18px; font-weight: 600; color: Theme.ink; horizontal-alignment: center; }
-                                                Text { text: "Reports that are waiting for results or for hand-over will appear here."; font-size: 13px; color: Theme.muted; horizontal-alignment: center; }
+
+                                if !root.home-hidden[8] || root.home-editing: Panel {
+                                    height: 184px; opacity: root.home-hidden[8] ? 0.4 : 1;
+                                    VerticalLayout { padding: 18px; padding-top: 14px; spacing: 6px;
+                                        HorizontalLayout { spacing: 10px;
+                                            VerticalLayout { horizontal-stretch: 1;
+                                                Text { text: "Feature showcase"; font-family: Theme.display; font-size: 16px; font-weight: 600; color: Theme.ink; }
+                                                Text { text: "Built-in tools that speed up the daily lab work"; font-size: 12px; color: Theme.muted; }
+                                            }
+                                            VerticalLayout { alignment: center; width: root.home-editing ? 70px : 0px; HideChip { editing: root.home-editing; hidden: root.home-hidden[8]; toggled => { root.home-toggle(8); } } }
+                                            VerticalLayout { alignment: center; Text { text: (root.fs-i + 1) + " / 4"; font-family: Theme.mono; font-size: 12px; color: Theme.muted; } }
+                                            VerticalLayout { alignment: center; Rectangle { width: 28px; height: 28px; border-radius: 6px; border-width: 1px; border-color: Theme.line; background: hfa.has-hover ? Theme.rail : transparent; Text { text: "‹"; font-size: 16px; color: Theme.ink; horizontal-alignment: center; vertical-alignment: center; } hfa := TouchArea { clicked => { root.fs-i = Math.mod(root.fs-i + 3, 4); } mouse-cursor: pointer; } } }
+                                            VerticalLayout { alignment: center; Rectangle { width: 28px; height: 28px; border-radius: 6px; border-width: 1px; border-color: Theme.line; background: hfb.has-hover ? Theme.rail : transparent; Text { text: "›"; font-size: 16px; color: Theme.ink; horizontal-alignment: center; vertical-alignment: center; } hfb := TouchArea { clicked => { root.fs-i = Math.mod(root.fs-i + 1, 4); } mouse-cursor: pointer; } } }
+                                        }
+                                        HorizontalLayout { spacing: 16px;
+                                            VerticalLayout { horizontal-stretch: 1; preferred-width: 3000px; min-width: 200px; max-width: 5000px; spacing: 6px; alignment: start;
+                                                HorizontalLayout { alignment: start; height: 22px;
+                                                    Rectangle { height: 22px; width: hbt.preferred-width + 20px; border-radius: 11px; background: Theme.tint;
+                                                        hbt := Text { text: root.fs-badge[root.fs-i]; font-size: 11px; font-weight: 700; color: #5c2800; horizontal-alignment: center; vertical-alignment: center; } } }
+                                                Text { text: root.fs-title[root.fs-i]; font-family: Theme.display; font-size: 16px; font-weight: 600; color: Theme.ink; }
+                                                Text { text: root.fs-text[root.fs-i]; font-size: 13px; color: Theme.ink; wrap: word-wrap; }
+                                            }
+                                            VerticalLayout { alignment: end; width: 150px;
+                                                Btn { text: root.fs-btn[root.fs-i].to-uppercase(); clicked => { root.s-tab = root.fs-i == 2 ? (root.is-admin ? 4 : 5) : 6; root.navigate(3); } }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
-                        ScrollView {
-                            width: 360px;
+
                             VerticalLayout {
-                                spacing: 16px; alignment: start;
-                                if !root.setup-all: Panel {
-                                    height: 46px + 4 * 54px;
+                                width: 340px; spacing: 16px; alignment: start;
+
+                                if !root.setup-all && (!root.home-hidden[7] || root.home-editing): Panel {
+                                    height: 46px + 18px + 4 * 54px; opacity: root.home-hidden[7] ? 0.4 : 1;
                                     VerticalLayout {
                                         Rectangle {
-                                            height: 46px;
-                                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
-                                            HorizontalLayout { padding-left: 18px; Micro { text: "GET YOUR LAB READY"; color: Theme.ink; vertical-alignment: center; } }
+                                            height: 64px;
+                                            VerticalLayout { padding-left: 18px; padding-right: 18px; padding-top: 10px; spacing: 6px;
+                                                HorizontalLayout {
+                                                    Text { text: "Get your lab ready"; font-family: Theme.display; font-size: 16px; font-weight: 600; color: Theme.ink; horizontal-stretch: 1; }
+                                                    Text { text: ((root.setup-name ? 1 : 0) + (root.setup-letterhead ? 1 : 0) + (root.setup-signature ? 1 : 0) + (root.setup-tests ? 1 : 0)) + " of 4 done"; font-size: 12px; color: Theme.muted; }
+                                                    HideChip { editing: root.home-editing; hidden: root.home-hidden[7]; toggled => { root.home-toggle(7); } }
+                                                }
+                                                Rectangle { height: 6px; background: Theme.rail; border-radius: 3px;
+                                                    Rectangle { x: 0; width: parent.width * (((root.setup-name ? 1 : 0) + (root.setup-letterhead ? 1 : 0) + (root.setup-signature ? 1 : 0) + (root.setup-tests ? 1 : 0)) / 4.0); background: Theme.teal; border-radius: 3px; animate width { duration: 300ms; } }
+                                                }
+                                            }
                                         }
                                         CheckRow { text: "Lab name and address"; hint: "Printed at the top of every report"; done: root.setup-name; clicked => { root.s-tab = root.is-admin ? 0 : 5; root.navigate(3); } }
                                         CheckRow { text: "Your letterhead"; hint: "Upload the image your lab already uses"; done: root.setup-letterhead; clicked => { root.s-tab = root.is-admin ? 1 : 5; root.navigate(3); } }
@@ -821,53 +1061,76 @@ export component AppWindow inherits Window {
                                         CheckRow { text: "Your tests and prices"; hint: "Add or import the tests your lab offers"; done: root.setup-tests; clicked => { root.s-tab = root.is-admin ? 2 : 5; root.navigate(3); } }
                                     }
                                 }
-                                Panel {
-                                    height: 46px + 3 * 52px;
+
+                                if !root.home-hidden[5] || root.home-editing: Panel {
+                                    height: 46px + 2 * 80px + 12px; opacity: root.home-hidden[5] ? 0.4 : 1;
                                     VerticalLayout {
-                                        Rectangle {
-                                            height: 46px;
-                                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
-                                            HorizontalLayout { padding-left: 18px; Micro { text: "QUICK ACTIONS"; color: Theme.ink; vertical-alignment: center; } }
+                                        Rectangle { height: 46px;
+                                            HorizontalLayout { padding-left: 18px; padding-right: 12px;
+                                                Text { text: "Quick actions"; font-family: Theme.display; font-size: 16px; font-weight: 600; color: Theme.ink; vertical-alignment: center; horizontal-stretch: 1; }
+                                                VerticalLayout { alignment: center; HideChip { editing: root.home-editing; hidden: root.home-hidden[5]; toggled => { root.home-toggle(5); } } }
+                                            }
                                         }
-                                        QuickRow { text: "New patient"; hint: "Register and pick the tests"; glyph: "+"; tone: Theme.blue; clicked => { root.navigate(1); } }
-                                        QuickRow { text: "Scan a paper report"; hint: "Keep a copy of an outside report"; glyph: "▣"; tone: Theme.amber; clicked => { root.navigate(7); } }
-                                        QuickRow { text: "Back up now"; hint: root.home-backup; glyph: "↓"; tone: Theme.green; clicked => { root.backup-now(); } }
+                                        VerticalLayout { padding: 12px; padding-top: 0px; spacing: 10px;
+                                            HorizontalLayout { spacing: 10px;
+                                                QTile { title: "Scan a report"; sub: "Keep a paper copy"; tone: Theme.primary; clicked => { root.navigate(7); } }
+                                                QTile { title: "Print queue"; sub: root.stat-ready + " ready"; tone: Theme.teal; clicked => { root.navigate(2); } }
+                                            }
+                                            HorizontalLayout { spacing: 10px;
+                                                QTile { title: "Patients"; sub: "Find or revisit"; tone: Theme.tertiary; clicked => { root.navigate(6); } }
+                                                if root.can-money: QTile { title: "Collect dues"; sub: root.stat-due + " unpaid"; tone: Theme.error; clicked => { root.navigate(2); } }
+                                                if !root.can-money: QTile { title: "Analyzer"; sub: root.mach-new + " new"; tone: Theme.error; clicked => { root.navigate(8); } }
+                                            }
+                                        }
                                     }
                                 }
-                                Panel {
-                                    height: 46px + 78px;
-                                    VerticalLayout {
-                                        Rectangle {
-                                            height: 46px;
-                                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
-                                            HorizontalLayout { padding-left: 18px; padding-right: 18px;
-                                                Micro { text: "ANALYZER"; color: Theme.ink; vertical-alignment: center; }
-                                                Rectangle { horizontal-stretch: 1; }
-                                                Text { text: "Open →"; font-size: 12px; color: Theme.blue; vertical-alignment: center; TouchArea { clicked => { root.navigate(8); } mouse-cursor: pointer; } }
+
+                                if !root.home-hidden[6] || root.home-editing: Panel {
+                                    height: 150px; opacity: root.home-hidden[6] ? 0.4 : 1;
+                                    VerticalLayout { padding: 18px; padding-top: 14px; spacing: 8px;
+                                        HorizontalLayout {
+                                            Text { text: "Analyzer"; font-family: Theme.display; font-size: 16px; font-weight: 600; color: Theme.ink; horizontal-stretch: 1; }
+                                            HideChip { editing: root.home-editing; hidden: root.home-hidden[6]; toggled => { root.home-toggle(6); } }
+                                        }
+                                        HorizontalLayout { spacing: 14px;
+                                            Text { text: root.mach-new; font-family: Theme.display; font-size: 34px; font-weight: 600; color: root.mach-new > 0 ? Theme.primary : Theme.muted; vertical-alignment: center; }
+                                            VerticalLayout { alignment: center;
+                                                Text { text: root.mach-new == 1 ? "new result from the machine" : "new results from the machine"; font-size: 13px; font-weight: 600; color: Theme.ink; }
+                                                Text { text: root.mach-new > 0 ? "Waiting to be matched to a report" : "Nothing is waiting"; font-size: 12px; color: Theme.muted; }
                                             }
                                         }
-                                        Rectangle {
-                                            height: 78px;
-                                            HorizontalLayout { padding: 18px; spacing: 14px;
-                                                Text { text: root.mach-new; font-size: 34px; font-weight: 700; color: root.mach-new > 0 ? Theme.pink : Theme.muted; vertical-alignment: center; }
-                                                VerticalLayout { alignment: center;
-                                                    Text { text: root.mach-new == 1 ? "new result from the machine" : "new results from the machine"; font-size: 13px; font-weight: 600; color: Theme.ink; }
-                                                    Text { text: root.mach-new > 0 ? "Waiting to be attached to a report" : "Nothing is waiting"; font-size: 12px; color: Theme.muted; }
-                                                }
-                                            }
-                                            TouchArea { clicked => { root.navigate(8); } mouse-cursor: pointer; }
-                                        }
+                                        HorizontalLayout { alignment: end; Btn { text: root.mach-new > 0 ? "REVIEW AND IMPORT" : "OPEN ANALYZER"; primary: root.mach-new > 0; tone: Theme.primary; height: 32px; clicked => { root.navigate(8); } } }
                                     }
                                 }
                             }
                         }
-                    }
-                    Rectangle {
-                        height: 44px; background: Theme.paper; border-width: 1px; border-color: Theme.line;
-                        HorizontalLayout { padding-left: 18px; padding-right: 18px; spacing: 12px;
-                            Micro { text: "TIP"; color: Theme.blue; vertical-alignment: center; }
-                            Text { text: root.home-tip-title + "  —  " + root.home-tip-text; font-size: 12px; color: Theme.ink; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                            Text { text: "More in Help →"; font-size: 12px; color: Theme.blue; vertical-alignment: center; TouchArea { clicked => { root.s-tab = 6; root.navigate(3); } mouse-cursor: pointer; } }
+
+                        if !root.home-hidden[9] || root.home-editing: Panel {
+                            height: 128px; opacity: root.home-hidden[9] ? 0.4 : 1;
+                            HorizontalLayout { padding: 18px; spacing: 24px;
+                                VerticalLayout { horizontal-stretch: 1; spacing: 5px;
+                                    Micro { text: "THIS COMPUTER"; color: Theme.ink; }
+                                    HorizontalLayout { spacing: 8px; VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.teal; } } Text { text: "Works offline"; font-size: 13px; font-weight: 600; color: Theme.ink; } }
+                                    Text { text: "Your data stays on this computer."; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
+                                    Text { text: root.home-tests + " active tests"; font-family: Theme.mono; font-size: 12px; color: Theme.muted; }
+                                }
+                                VerticalLayout { horizontal-stretch: 1; spacing: 5px;
+                                    Micro { text: "BACKUPS"; color: Theme.ink; }
+                                    Text { text: root.home-backup; font-size: 12px; color: Theme.muted; overflow: elide; }
+                                    Text { text: "Back up now →"; font-size: 12px; font-weight: 600; color: Theme.primary; TouchArea { clicked => { root.backup-now(); } mouse-cursor: pointer; } }
+                                    HorizontalLayout { spacing: 8px; alignment: start;
+                                        Text { text: "Test backups for damage"; font-size: 12px; color: Theme.muted; vertical-alignment: center; }
+                                        Rectangle { height: 18px; width: hcs.preferred-width + 14px; border-radius: 9px; background: Theme.rail; border-width: 1px; border-color: Theme.line;
+                                            hcs := Text { text: "COMING SOON"; font-size: 9px; font-weight: 700; letter-spacing: 0.6px; color: Theme.muted; horizontal-alignment: center; vertical-alignment: center; } }
+                                    }
+                                }
+                                VerticalLayout { horizontal-stretch: 1; spacing: 5px;
+                                    Micro { text: "HELP"; color: Theme.ink; }
+                                    Text { text: "Help and how-to →"; font-size: 12px; font-weight: 600; color: Theme.primary; TouchArea { clicked => { root.s-tab = 6; root.navigate(3); } mouse-cursor: pointer; } }
+                                    Text { text: "About LabDesk →"; font-size: 12px; font-weight: 600; color: Theme.primary; TouchArea { clicked => { root.s-tab = 7; root.navigate(3); } mouse-cursor: pointer; } }
+                                }
+                                VerticalLayout { width: root.home-editing ? 70px : 0px; alignment: start; HideChip { editing: root.home-editing; hidden: root.home-hidden[9]; toggled => { root.home-toggle(9); } } }
+                            }
                         }
                     }
                 }
@@ -899,7 +1162,7 @@ export component AppWindow inherits Window {
                                     }
                                 }
                                 if root.f-linked != 0: Rectangle {
-                                    height: 64px; background: #2f5bd610; border-width: 1px; border-color: Theme.blue;
+                                    height: 64px; background: #903f0010; border-width: 1px; border-color: Theme.blue;
                                     HorizontalLayout { padding: 12px; spacing: 10px;
                                         VerticalLayout { horizontal-stretch: 1; alignment: center; spacing: 2px;
                                             Micro { text: "RETURNING PATIENT"; color: Theme.blue; }
@@ -911,7 +1174,7 @@ export component AppWindow inherits Window {
                                 if root.f-linked == 0 && root.match-results.length > 0: VerticalLayout { spacing: 6px;
                                     Micro { text: "ALREADY REGISTERED? TAP THE PERSON IF THIS IS THEM"; color: Theme.amber; }
                                     for r in root.match-results: Rectangle {
-                                        height: 50px; background: mr.has-hover ? Theme.hover : #b5791a14; border-width: 1px; border-color: Theme.amber;
+                                        height: 50px; background: mr.has-hover ? Theme.hover : #b4530914; border-width: 1px; border-color: Theme.amber;
                                         animate background { duration: Theme.quick; }
                                         HorizontalLayout { padding-left: 12px; padding-right: 12px; spacing: 8px;
                                             VerticalLayout { horizontal-stretch: 1; alignment: center;
@@ -946,7 +1209,7 @@ export component AppWindow inherits Window {
                             }
                             Field { placeholder: "Search tests by name or code"; text <=> root.test-query; edited(t) => { root.test-query-edited(t); } }
                             if root.err-tests != "": Rectangle {
-                                height: 38px; background: #b3261e14; border-width: 1px; border-color: Theme.red;
+                                height: 38px; background: #ba1a1a14; border-width: 1px; border-color: Theme.red;
                                 Text { x: 12px; text: root.err-tests; color: Theme.red; font-size: 13px; font-weight: 600; vertical-alignment: center; }
                             }
                             Rectangle {
@@ -1176,7 +1439,7 @@ export component AppWindow inherits Window {
                                         height: 190px;
                                         Rectangle { x: 0px; y: 10px; width: 640px; height: 160px; background: white; border-width: 1px; border-color: Theme.line; }
                                         // the normal range as a green band
-                                        Rectangle { x: 1px; y: 10px + root.tr-band-top * 1px; width: 638px; height: root.tr-band-h * 1px; background: #1f7a4a22; }
+                                        Rectangle { x: 1px; y: 10px + root.tr-band-top * 1px; width: 638px; height: root.tr-band-h * 1px; background: #006a6122; }
                                         Path { x: 0px; y: 10px; width: 640px; height: 160px; viewbox-x: 0; viewbox-y: 0; viewbox-width: 640; viewbox-height: 160; commands: root.tr-path; stroke: Theme.ink; stroke-width: 2px; fill: transparent; }
                                         for pt in root.tr-points: Rectangle {
                                             x: pt.x * 1px - 5px; y: 10px + pt.y * 1px - 5px; width: 10px; height: 10px; border-radius: 5px;
@@ -2110,7 +2373,7 @@ export component AppWindow inherits Window {
                                         Btn { text: root.mc-auto ? "TURN OFF RECEIVING" : "TURN ON RECEIVING"; primary: true; tone: root.mc-auto ? Theme.red : Theme.green; clicked => { root.mc-auto-toggle(); } }
                                         Btn { text: "OPEN ANALYZER RESULTS"; clicked => { root.navigate(8); } }
                                     }
-                                    Rectangle { height: 40px; background: root.mc-auto ? #1f7a4a14 : Theme.bg; border-width: 1px; border-color: root.mc-auto ? Theme.green : Theme.line;
+                                    Rectangle { height: 40px; background: root.mc-auto ? #006a6114 : Theme.bg; border-width: 1px; border-color: root.mc-auto ? Theme.green : Theme.line;
                                         Text { x: 10px; width: parent.width - 20px; text: root.mc-auto-status; font-size: 12px; color: Theme.ink; vertical-alignment: center; overflow: elide; } }
                                     Micro { text: "NORMAL RANGES AND H / L MARKS ON REPORTS"; color: Theme.blue; }
                                     Seg { options: ["Same as the analyzer", "LabDesk's own"]; locked: [false, false]; index <=> root.mc-range; changed index => { root.mc-range-set(self.index); } }

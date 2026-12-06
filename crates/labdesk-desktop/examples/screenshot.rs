@@ -251,6 +251,12 @@ fn main() {
     snap(&win, &out, "16b-analytics.png", 900);
     ui.invoke_navigate(0);
     snap(&win, &out, "17-home.png", 1500);
+    ui.set_home_editing(true);
+    ui.invoke_home_toggle(5);
+    snap(&win, &out, "17b-home-edit.png", 600);
+    ui.invoke_home_reset();
+    ui.set_home_sel(ui.get_attention().row_data(0).map(|o| o.id).unwrap_or(-1));
+    snap(&win, &out, "17c-home-selected.png", 600);
 
     // Urine report: pick the Colour from the list, save, approve
     ui.invoke_navigate(1);

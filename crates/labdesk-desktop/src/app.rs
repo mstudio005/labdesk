@@ -162,6 +162,8 @@ pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
 
     macro_rules! on { ($setter:ident, |$c:ident $(, $a:ident)*| $body:expr) => {{ let $c = c.clone(); ui.$setter(move |$($a),*| $body); }}; }
     on!(on_navigate, |c, i| c.navigate(i));
+    on!(on_home_toggle, |c, i| c.home_toggle(i));
+    on!(on_home_reset, |c| c.home_reset());
     on!(on_pat_query_edited, |c| c.refresh_patients());
     on!(on_pick_pat, |c, id| c.show_patient(id as i64));
     on!(on_new_visit, |c| c.new_visit());
@@ -458,7 +460,41 @@ impl Ctl {
         let bk = match self.st.borrow().store.last_backup() { Ok(Some(t)) => format!("Last backup: {}", fmt::when(&t)), _ => "No backup has been made yet".to_string() };
         ui.set_home_backup(bk.into());
         self.refresh_machine_badge();
-        self.st.borrow().attention.set_vec(orders.iter().filter(|o| o.status != "Delivered").take(8).map(row_of).collect::<Vec<_>>());
+        let open: Vec<&labdesk_core::OrderSummary> = orders.iter().filter(|o| o.status != "Delivered").collect();
+        let n_ready = open.iter().filter(|o| o.status == "Completed").count();
+        ui.set_home_n_all(open.len() as i32);
+        ui.set_home_n_ready(n_ready as i32);
+        ui.set_home_n_wait((open.len() - n_ready) as i32);
+        ui.set_home_tests(n_tests as i32);
+        let first = self.st.borrow().user.as_ref().map(|u| u.name.split_whitespace().next().unwrap_or("").to_string()).unwrap_or_default();
+        ui.set_home_first(first.as_str().into());
+        ui.set_home_sub(format!("{}  ·  {}", now.format("%A, %-d %B"), match open.len() { 0 => "nothing is waiting".to_string(), 1 => "1 report needs action".to_string(), n => format!("{n} reports need action") }).into());
+        let mach = ui.get_mach_new();
+        let bk_short = match self.st.borrow().store.last_backup() { Ok(Some(t)) => format!("Last backup: {}.", fmt::when(&t)), _ => "No backup has been made yet.".to_string() };
+        ui.set_banner_text(format!("Welcome back{}. {}{}", if first.is_empty() { String::new() } else { format!(", {first}") }, bk_short, if mach > 0 { format!(" {mach} new analyzer result{} waiting.", if mach == 1 { " is" } else { "s are" }) } else { String::new() }).into());
+        self.show_home_layout();
+        self.st.borrow().attention.set_vec(open.iter().take(12).map(|o| row_of(o)).collect::<Vec<_>>());
+    }
+
+    /// Show the parts of Home this person has hidden (everything is shown until they change it).
+    fn show_home_layout(&self) {
+        let uid = self.st.borrow().user.as_ref().map_or(0, |u| u.id);
+        let flags = self.st.borrow().store.home_hidden(uid).unwrap_or_else(|_| vec![false; labdesk_core::home::HOME_PARTS]);
+        self.ui().set_home_hidden(ModelRc::from(std::rc::Rc::new(VecModel::from(flags))));
+    }
+    pub fn home_toggle(&self, part: i32) {
+        let uid = self.st.borrow().user.as_ref().map_or(0, |u| u.id);
+        let mut flags = self.st.borrow().store.home_hidden(uid).unwrap_or_else(|_| vec![false; labdesk_core::home::HOME_PARTS]);
+        if let Some(f) = flags.get_mut(part.max(0) as usize) { *f = !*f; }
+        if let Err(e) = self.st.borrow_mut().store.set_home_hidden(uid, &flags) { return self.fail(e); }
+        self.show_home_layout();
+    }
+    pub fn home_reset(&self) {
+        let uid = self.st.borrow().user.as_ref().map_or(0, |u| u.id);
+        if let Err(e) = self.st.borrow_mut().store.set_home_hidden(uid, &[]) { return self.fail(e); }
+        self.show_home_layout();
+        self.ui().set_home_editing(false);
+        self.toast("Home is back to the way it came.", false);
     }
 
     // ---------- reports list ----------

@@ -20,9 +20,9 @@ export component Cross inherits Path {
 
 export component Micro inherits Text {
     color: Theme.muted;
-    font-family: Theme.mono;
     font-size: 11px;
-    letter-spacing: 1.4px;
+    font-weight: 600;
+    letter-spacing: 1px;
 }
 
 // Wrap a page so it fades and slides up a little when it appears.
@@ -44,7 +44,7 @@ export component Btn inherits Rectangle {
     in property <bool> enabled: true;
     in property <color> tone: Theme.ink;
     callback clicked();
-    height: 36px;
+    height: 36px; border-radius: 6px;
     border-width: 1px;
     border-color: root.enabled ? root.tone : Theme.line;
     background: !root.enabled ? transparent
@@ -56,7 +56,7 @@ export component Btn inherits Rectangle {
         Text {
             text: root.text;
             color: !root.enabled ? Theme.line : root.primary ? white : root.tone;
-            font-family: Theme.mono; font-size: 11px; font-weight: 700; letter-spacing: 1.4px;
+            font-size: 12px; font-weight: 700; letter-spacing: 0.7px;
             vertical-alignment: center;
         }
     }
@@ -195,19 +195,21 @@ export component Toast inherits Rectangle {
     in property <bool> shown;
     callback dismissed();
     card := Rectangle {
-        width: min(640px, root.width - 48px);
+        width: min(560px, root.width - 48px);
         x: (root.width - self.width) / 2;
-        y: root.shown ? 3px : -100px;
-        animate y { duration: 360ms; easing: cubic-bezier(0.2, 0.9, 0.25, 1.12); }
+        y: root.shown ? 66px : -100px;
+        animate y { duration: 320ms; easing: cubic-bezier(0.2, 0.9, 0.25, 1.12); }
         opacity: root.shown ? 1 : 0;
         animate opacity { duration: 200ms; }
         height: row.preferred-height;
-        background: white;
-        border-width: 1px; border-color: root.bad ? Theme.red : Theme.green;
-        drop-shadow-blur: 22px; drop-shadow-color: #14130f30; drop-shadow-offset-y: 6px;
-        Rectangle { x: 0; width: 6px; background: root.bad ? Theme.red : Theme.green; }
+        border-radius: min(self.height / 2, 26px);
+        // glassy: a see-through white that is brighter at the top, with a thin bright rim
+        background: root.bad ? @linear-gradient(180deg, #fff3f1ee 0%, #ffe3e0b0 100%) : @linear-gradient(180deg, #f1fffcee 0%, #d9f6f1b0 100%);
+        border-width: 1px; border-color: root.bad ? #ba1a1acc : #ffffffdd;
+        drop-shadow-blur: 24px; drop-shadow-color: #1b1c1a38; drop-shadow-offset-y: 8px;
+        Rectangle { x: 12px; y: 2px; width: parent.width - 24px; height: parent.height * 0.45; border-radius: 12px; background: @linear-gradient(180deg, #ffffffc0 0%, #ffffff00 100%); }
         row := HorizontalLayout {
-            padding-left: 22px; padding-right: 14px; padding-top: 12px; padding-bottom: 12px; spacing: 14px;
+            padding-left: 18px; padding-right: 18px; padding-top: 11px; padding-bottom: 11px; spacing: 12px;
             Rectangle {
                 width: 26px; height: 26px; y: (parent.height - self.height) / 2;
                 background: root.bad ? Theme.red : Theme.green; border-radius: 13px;

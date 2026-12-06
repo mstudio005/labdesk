@@ -4,6 +4,16 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.1.0-beta.2] - Test version: new Home screen
+
+This is a beta (test) version. Only the Home screen and the look of the program changed. If you do not like the new look, tell us.
+
+### Changed
+- **New Home screen (BETA)**. A new look for Home, with a search box, an Import Analyzer button, count cards that link to their page, "Needs attention" with tabs (All, Waiting for results, Ready to hand over) and a button for the next step on every row, quick actions, the analyzer count, the "get your lab ready" steps with a progress bar, a short feature showcase and a footer with the backup status. Money due is shown only to people who handle money.
+- **Customise Home**. Press CUSTOMISE on Home to hide any part, show it again, or press RESET TO DEFAULT. Each person keeps their own Home.
+- **New colours and fonts**. The whole program now uses a warmer paper background with ochre and teal accents, and the Outfit, Commissioner and Source Code Pro fonts are built in, so it looks the same on every computer. The installer is a little larger because of the fonts.
+- "Test backups for damage" is shown on Home as COMING SOON; it does not work yet.
+
 ## [1.1.0-beta.1] - Test version: Quick view, photos and AI
 
 This is a beta (test) version. New features that are still being tested are marked BETA and are switched off until you turn them on.
@@ -18,7 +28,6 @@ This is a beta (test) version. New features that are still being tested are mark
 - Terms of Use and Privacy version 2: explains the photo and AI features. You are asked to agree again once.
 
 ### Changed
-- **New Home screen (BETA)**. Home now shows today's counts, the reports that need attention, quick actions (new patient, scan a report, back up now), how many new analyzer results are waiting, the "get your lab ready" steps, and a short tip. Money due is shown only to people who handle money. Nothing else in the program changed its layout.
 - Photos kept with a report are included in backups.
 
 ## [1.0.1] - Fixes
