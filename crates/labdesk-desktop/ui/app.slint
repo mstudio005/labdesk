@@ -40,6 +40,7 @@ export struct CountRow { name: string, times: string, last: string }
 export struct TreeRow { kind: int, order-id: int, title: string, sub: string, right: string, status: string, tone: int }
 export struct AiRow { test: string, name: string, unit: string, value: string, note: string }
 export struct HideBox { x: float, y: float, w: float, h: float }
+export struct BillItem { name: string, price: string, zero: bool }
 export struct TestRow { id: int, code: string, name: string, dept: string, price: string, selected: bool }
 
 // A small drawing of one patient-box design, so the lab can pick by sight.
@@ -175,32 +176,6 @@ component CheckRow inherits Rectangle {
     ta := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
-component QuickRow inherits Rectangle {
-    in property <string> text;
-    in property <string> hint;
-    in property <string> glyph;
-    in property <brush> tone: Theme.ink;
-    callback clicked();
-    height: 52px;
-    background: ta.has-hover ? Theme.hover : transparent;
-    animate background { duration: Theme.quick; }
-    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
-    HorizontalLayout {
-        padding-left: 18px; padding-right: 18px; spacing: 14px;
-        Rectangle {
-            width: 28px; height: 28px; y: (parent.height - self.height) / 2; background: root.tone;
-            Text { text: root.glyph; color: white; font-size: 15px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-        }
-        VerticalLayout {
-            alignment: center;
-            Text { text: root.text; font-size: 14px; font-weight: 600; color: Theme.ink; }
-            Text { text: root.hint; font-size: 12px; color: Theme.muted; overflow: elide; }
-        }
-        Text { text: "→"; color: Theme.muted; font-size: 16px; vertical-alignment: center; }
-    }
-    ta := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
-}
-
 // A small switch shown on each part of Home while the person is customising it.
 component HideChip inherits Rectangle {
     in property <bool> editing;
@@ -270,6 +245,7 @@ component NeedRow inherits Rectangle {
     callback clicked();
     callback act();
     property <bool> ready: root.o.status == "Completed";
+    property <bool> flagged: root.o.status == "On hold" || root.o.status == "Rejected";
     height: 52px;
     background: root.selected ? Theme.rail : (ta.has-hover ? #f5f3f080 : transparent);
     animate background { duration: 100ms; }
@@ -288,8 +264,8 @@ component NeedRow inherits Rectangle {
             width: 96px;
             Rectangle {
                 height: 22px; width: pill.preferred-width + 20px; y: (parent.height - self.height) / 2; border-radius: 11px;
-                background: root.ready ? Theme.teal-tint : Theme.tint;
-                pill := Text { text: root.ready ? "Ready" : root.o.status == "Partial" ? "Partly done" : "Waiting"; font-size: 11px; font-weight: 700; color: root.ready ? #00201d : #5c2800; horizontal-alignment: center; vertical-alignment: center; }
+                background: root.ready ? Theme.teal-tint : root.o.status == "Rejected" ? #ffdad6 : Theme.tint;
+                pill := Text { text: root.ready ? "Ready" : root.flagged ? root.o.status : root.o.status == "Partial" ? "Partly done" : "Waiting"; font-size: 11px; font-weight: 700; color: root.ready ? #00201d : #5c2800; horizontal-alignment: center; vertical-alignment: center; }
             }
         }
         Rectangle {
@@ -298,37 +274,11 @@ component NeedRow inherits Rectangle {
                 width: 112px; height: 30px; y: (parent.height - self.height) / 2; border-radius: 6px;
                 background: ba.has-hover ? (root.ready ? Theme.teal.darker(0.15) : Theme.primary.darker(0.15)) : (root.ready ? Theme.teal : Theme.primary);
                 animate background { duration: 100ms; }
-                Text { text: root.ready ? "Print report" : "Enter results"; color: white; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                Text { text: root.ready ? "Print report" : root.flagged ? "Open report" : "Enter results"; color: white; font-size: 12px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
                 ba := TouchArea { clicked => { root.act(); } mouse-cursor: pointer; }
             }
         }
     }
-}
-
-component AttnRow inherits Rectangle {
-    in property <OrderRow> o;
-    in property <int> index;
-    callback clicked();
-    in-out property <float> t: 0;
-    opacity: root.t;
-    animate t { delay: 250ms + root.index * 60ms; duration: 320ms; easing: ease-out; }
-    init => { self.t = 1; }
-    height: 56px;
-    background: ta.has-hover ? Theme.hover : transparent;
-    animate background { duration: Theme.quick; }
-    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
-    HorizontalLayout {
-        padding-left: 18px; padding-right: 18px; spacing: 12px;
-        VerticalLayout {
-            width: 220px; alignment: center;
-            Text { text: root.o.name; font-size: 14px; font-weight: 600; color: Theme.ink; overflow: elide; }
-            Text { text: root.o.age-gender + "  ·  " + root.o.when; font-size: 11px; color: Theme.muted; overflow: elide; }
-        }
-        Text { text: root.o.tests; horizontal-stretch: 1; font-size: 13px; color: Theme.ink; vertical-alignment: center; overflow: elide; }
-        Rectangle { width: 86px; StatusChip { status: root.o.status; } }
-        Text { text: root.o.due; width: 80px; horizontal-alignment: right; font-family: Theme.mono; font-size: 12px; color: root.o.due == "—" ? Theme.muted : Theme.red; vertical-alignment: center; }
-    }
-    ta := TouchArea { clicked => { root.clicked(); } mouse-cursor: pointer; }
 }
 
 component SideItem inherits Rectangle {
@@ -564,6 +514,16 @@ export component AppWindow inherits Window {
 
     // new patient
     in property <[TestRow]> tests;
+    in property <[BillItem]> bill-items;
+    in property <[string]> dept-chips; in property <string> dept-sel: "All";
+    callback dept-pick(string); callback clear-form(); callback register-only();
+    in-out property <int> after-save: 0;
+    // bill shown after saving a patient
+    in-out property <bool> bp-shown: false;
+    in property <string> bp-lab; in property <string> bp-patient; in property <string> bp-meta; in property <[BillItem]> bp-items;
+    in property <string> bp-sub; in property <string> bp-disc; in property <string> bp-total; in property <string> bp-paid; in property <string> bp-due;
+    callback bp-print(); callback bp-pdf(); callback bp-results(); callback bp-close();
+    property <float> bpveil: root.bp-shown ? 1 : 0;
     in-out property <string> test-query;
     in-out property <string> f-first; in-out property <string> f-last; in-out property <string> f-age;
     in-out property <int> f-age-type: 0; in-out property <int> f-gender: 0;
@@ -774,7 +734,14 @@ export component AppWindow inherits Window {
     callback ai-save(); callback ai-clear-key();
     // ---- what's new ----
     in-out property <bool> wn-shown: false; in property <string> wn-title; in property <string> wn-text; callback wn-close();
-    in-out property <int> beta-on: 0; callback beta-changed(int);
+    in-out property <int> l-stage: 0; in-out property <string> l-code; callback login-code(); callback login-code-back();
+    in-out property <int> tw-stage: 0; in-out property <string> tw-pass; in-out property <string> tw-code; in property <string> tw-secret; in property <image> tw-qr; in property <string> tw-codes; in-out property <string> err-tw; in-out property <int> tw-left: 0;
+    callback tw-begin(); callback tw-confirm(); callback tw-cancel(); callback tw-done(); callback tw-disable();
+    in-out property <bool> ue-totp: false; callback ue-totp-reset();
+    in property <int> r-review: 0; in property <string> r-review-note; in property <bool> r-can-review: false;
+    callback review-hold(); callback review-reject(); callback review-release();
+    in-out property <int> ai-interp: 0; in property <bool> ai-interp-ready: false; in property <bool> ci-can-ai: false; in property <bool> ci-ai-busy: false; callback ci-ai();
+    in-out property <int> beta-on: 0; in-out property <bool> beta-ack: false; in property <bool> is-beta: false; callback beta-changed(int);
     property <float> wnveil: root.wn-shown ? 1 : 0;
     changed beta-on => { root.beta-changed(root.beta-on); }
     callback save-draft(); callback toggle-quick();
@@ -818,7 +785,7 @@ export component AppWindow inherits Window {
     callback an-range(int); callback an-run();
     in property <bool> win-maxed: false;
     callback win-minimize(); callback win-maximize(); callback win-close(); callback win-drag-down(length, length); callback win-drag-to(length, length);
-    callback help-edited(string); callback make-problem-report(); callback open-github(); callback open-data-folder();
+    callback help-edited(string); callback make-problem-report(); callback open-github(); callback open-docs(); callback open-data-folder();
 
     VerticalLayout {
         // ---------- top bar ----------
@@ -1138,14 +1105,22 @@ export component AppWindow inherits Window {
 
             // ===== NEW PATIENT =====
             if root.page == 1: PageIn {
-                HorizontalLayout {
-                    padding: 24px; spacing: 20px;
+                VerticalLayout {
+                    padding: 24px; padding-top: 18px; spacing: 14px;
+                    HorizontalLayout { spacing: 12px; height: 52px;
+                        VerticalLayout { horizontal-stretch: 1; alignment: center; spacing: 2px;
+                            Text { text: "Register Patient & Order Tests"; font-family: Theme.display; font-size: 24px; font-weight: 700; color: Theme.ink; }
+                            Text { text: "Fill patient details, choose the tests, and settle the bill in one step"; font-size: 12px; color: Theme.muted; }
+                        }
+                        VerticalLayout { alignment: center; Btn { text: "CLEAR FORM"; height: 34px; clicked => { root.clear-form(); } } }
+                    }
+                    HorizontalLayout { spacing: 16px; vertical-stretch: 1;
                     Panel {
-                        width: 440px;
+                        width: 400px;
                         ScrollView {
                             VerticalLayout {
-                                padding: 22px; padding-bottom: 28px; spacing: 12px; alignment: start;
-                                Micro { text: "01 / PATIENT"; color: Theme.blue; }
+                                padding: 20px; padding-bottom: 24px; spacing: 12px; alignment: start;
+                                Micro { text: "01 / PATIENT"; color: Theme.teal; }
                                 if root.f-linked == 0: VerticalLayout { spacing: 6px;
                                     Field { label: "Been here before? Find the patient"; placeholder: "Type a name, phone number or patient ID"; text <=> root.f-find; edited(t) => { root.find-edited(t); } }
                                     for r in root.find-results: Rectangle {
@@ -1199,15 +1174,28 @@ export component AppWindow inherits Window {
                         }
                     }
                     Panel {
-                        horizontal-stretch: 1;
+                        horizontal-stretch: 1; min-width: 340px; preferred-width: 3000px;
                         VerticalLayout {
-                            padding: 22px; spacing: 12px;
+                            padding: 18px; spacing: 10px;
                             HorizontalLayout {
                                 Micro { text: "02 / TESTS"; color: Theme.pink; vertical-alignment: center; }
                                 Rectangle { horizontal-stretch: 1; }
-                                Micro { text: root.selected-count + " SELECTED"; color: root.selected-count > 0 ? Theme.ink : Theme.muted; vertical-alignment: center; }
+                                Rectangle { height: 22px; width: cnt.preferred-width + 20px; border-radius: 11px; background: root.selected-count > 0 ? Theme.tint : Theme.rail;
+                                    cnt := Text { text: root.selected-count + " SELECTED"; font-size: 10px; font-weight: 700; letter-spacing: 1px; color: root.selected-count > 0 ? Theme.primary : Theme.muted; horizontal-alignment: center; vertical-alignment: center; }
+                                }
                             }
                             Field { placeholder: "Search tests by name or code"; text <=> root.test-query; edited(t) => { root.test-query-edited(t); } }
+                            Rectangle { height: 30px; clip: true;
+                                HorizontalLayout { spacing: 6px; alignment: start;
+                                    for d in root.dept-chips: Rectangle {
+                                        width: dl.preferred-width + 16px; height: 28px; border-width: 1px;
+                                        border-color: root.dept-sel == d ? Theme.ink : Theme.line;
+                                        background: root.dept-sel == d ? Theme.ink : dta.has-hover ? Theme.hover : Theme.paper;
+                                        dl := Text { text: d; font-size: 11px; font-weight: 600; color: root.dept-sel == d ? white : Theme.ink; horizontal-alignment: center; vertical-alignment: center; }
+                                        dta := TouchArea { clicked => { root.dept-pick(d); } mouse-cursor: pointer; }
+                                    }
+                                }
+                            }
                             if root.err-tests != "": Rectangle {
                                 height: 38px; background: #ba1a1a14; border-width: 1px; border-color: Theme.red;
                                 Text { x: 12px; text: root.err-tests; color: Theme.red; font-size: 13px; font-weight: 600; vertical-alignment: center; }
@@ -1217,29 +1205,30 @@ export component AppWindow inherits Window {
                                 ScrollView {
                                     VerticalLayout {
                                         for t in root.tests: Rectangle {
-                                            height: 42px;
-                                            background: t.selected ? Theme.ink : (row-ta.has-hover ? Theme.hover : transparent);
+                                            height: 50px;
+                                            background: t.selected ? #ffdbca80 : (row-ta.has-hover ? Theme.hover : transparent);
                                             animate background { duration: Theme.quick; }
                                             Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
                                             HorizontalLayout {
                                                 padding-left: 14px; padding-right: 14px; spacing: 12px;
                                                 Rectangle {
-                                                    width: 18px; height: 18px; y: (parent.height - self.height) / 2;
-                                                    border-width: 2px; border-color: t.selected ? white : Theme.line; background: t.selected ? white : transparent;
+                                                    width: 18px; height: 18px; y: (parent.height - self.height) / 2; border-radius: 4px;
+                                                    border-width: 2px; border-color: t.selected ? Theme.primary : Theme.line; background: t.selected ? Theme.primary : transparent;
                                                     animate background { duration: Theme.quick; }
-                                                    if t.selected: Tick { tone: Theme.ink; x: 2px; y: 2px; width: 10px; height: 10px; }
-                                                // }
+                                                    if t.selected: Tick { tone: white; x: 1px; y: 1px; width: 12px; height: 12px; }
                                                 }
-                                                Text { text: t.code; width: 70px; font-family: Theme.mono; font-size: 12px; color: t.selected ? white : Theme.muted; vertical-alignment: center; overflow: elide; }
-                                                Text { text: t.name; horizontal-stretch: 1; font-size: 14px; color: t.selected ? white : Theme.ink; vertical-alignment: center; overflow: elide; }
-                                                Text { text: t.dept; width: 140px; font-family: Theme.mono; font-size: 10px; letter-spacing: 1px; color: t.selected ? white : Theme.muted; vertical-alignment: center; overflow: elide; }
-                                                Text { text: t.price; width: 70px; horizontal-alignment: right; font-family: Theme.mono; font-size: 13px; color: t.selected ? white : Theme.ink; vertical-alignment: center; }
+                                                Text { text: t.code; width: 56px; font-family: Theme.mono; font-size: 11px; color: Theme.muted; vertical-alignment: center; overflow: elide; }
+                                                VerticalLayout { horizontal-stretch: 1; alignment: center; spacing: 1px;
+                                                    Text { text: t.name; font-size: 14px; font-weight: 600; color: Theme.ink; overflow: elide; }
+                                                    Text { text: t.dept.to-uppercase(); font-size: 10px; letter-spacing: 1px; color: Theme.muted; overflow: elide; }
+                                                }
+                                                Text { text: t.price; width: 68px; horizontal-alignment: right; font-family: Theme.mono; font-size: 13px; color: t.price == "no price" ? Theme.amber : Theme.ink; vertical-alignment: center; }
                                             }
                                             row-ta := TouchArea { clicked => { root.toggle-test(t.id); } mouse-cursor: pointer; }
                                         }
                                         if root.tests.length == 0: Rectangle {
                                             height: 110px;
-                                            Text { text: "No tests yet. Add your tests in Settings."; font-size: 13px; color: Theme.muted; horizontal-alignment: center; vertical-alignment: center; }
+                                            Text { text: "No tests found. Add your tests in Settings."; font-size: 13px; color: Theme.muted; horizontal-alignment: center; vertical-alignment: center; }
                                         }
                                     }
                                 }
@@ -1247,24 +1236,36 @@ export component AppWindow inherits Window {
                         }
                     }
                     Panel {
-                        width: 300px;
+                        width: 330px;
                         VerticalLayout {
-                            padding: 22px; spacing: 12px; alignment: start;
+                            padding: 18px; spacing: 8px;
                             Micro { text: "03 / BILL"; color: Theme.green; }
-                            HorizontalLayout { Micro { text: "SUBTOTAL"; } Rectangle { horizontal-stretch: 1; } Text { text: root.bill-subtotal; font-family: Theme.mono; font-size: 14px; color: Theme.ink; } }
-                            Field { label: "Discount (₹)"; text <=> root.f-discount; mono: true; numeric: true; edited(_) => { root.bill-changed(); } }
-                            HorizontalLayout { Micro { text: "TOTAL"; vertical-alignment: center; } Rectangle { horizontal-stretch: 1; } Text { text: root.bill-total; font-family: Theme.mono; font-size: 24px; font-weight: 700; color: Theme.ink; } }
-                            Field { label: "Paid now (₹)"; text <=> root.f-paid; mono: true; numeric: true; edited(_) => { root.bill-changed(); } }
+                            Rectangle { vertical-stretch: 1; min-height: 70px; background: Theme.rail; clip: true;
+                                ScrollView {
+                                    VerticalLayout { padding: 8px; spacing: 4px; alignment: start;
+                                        for b in root.bill-items: HorizontalLayout { spacing: 8px; height: 20px;
+                                            Text { text: b.name; horizontal-stretch: 1; font-size: 12px; color: Theme.ink; vertical-alignment: center; overflow: elide; }
+                                            Text { text: b.price; font-family: Theme.mono; font-size: 12px; color: b.zero ? Theme.amber : Theme.ink; vertical-alignment: center; }
+                                        }
+                                        if root.bill-items.length == 0: Text { text: "Tests you choose appear here with their prices."; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
+                                    }
+                                }
+                            }
+                            HorizontalLayout { Micro { text: "SUBTOTAL"; } Rectangle { horizontal-stretch: 1; } Text { text: root.bill-subtotal; font-family: Theme.mono; font-size: 13px; color: Theme.ink; } }
+                            HorizontalLayout { spacing: 10px;
+                                Field { horizontal-stretch: 1; preferred-width: 0px; label: "Discount (₹)"; text <=> root.f-discount; mono: true; numeric: true; edited(_) => { root.bill-changed(); } }
+                                Field { horizontal-stretch: 1; preferred-width: 0px; label: "Paid now (₹)"; text <=> root.f-paid; mono: true; numeric: true; edited(_) => { root.bill-changed(); } }
+                            }
                             Seg { label: "Paid by"; options: ["Cash", "UPI", "Card", "Bank"]; index <=> root.f-method; }
-                            HorizontalLayout { Micro { text: "BALANCE DUE"; } Rectangle { horizontal-stretch: 1; } Text { text: root.bill-due; font-family: Theme.mono; font-size: 14px; color: Theme.red; } }
-                            Rectangle { height: 6px; }
-                            Btn { text: "REGISTER PATIENT"; primary: true; clicked => { root.register(); } }
+                            HorizontalLayout { Micro { text: "BALANCE DUE"; } Rectangle { horizontal-stretch: 1; } Text { text: root.bill-due; font-family: Theme.mono; font-size: 13px; color: Theme.red; } }
+                            HorizontalLayout { Micro { text: "TOTAL PAYABLE"; vertical-alignment: center; } Rectangle { horizontal-stretch: 1; } Text { text: root.bill-total; font-family: Theme.display; font-size: 28px; font-weight: 700; color: Theme.ink; } }
+                            Btn { text: root.after-save == 0 ? "SAVE & SHOW BILL" : root.after-save == 1 ? "SAVE & PRINT BILL" : root.after-save == 2 ? "SAVE & ENTER RESULTS" : "SAVE PATIENT"; primary: true; tone: Theme.primary; height: 42px; clicked => { root.register(); } }
+                            if root.after-save != 3: Btn { text: "JUST SAVE"; height: 30px; clicked => { root.register-only(); } }
                         }
+                    }
                     }
                 }
             }
-
-            // ===== REPORTS =====
             if root.page == 2: PageIn {
                 VerticalLayout {
                     padding: 24px; spacing: 14px;
@@ -1782,7 +1783,7 @@ export component AppWindow inherits Window {
                                 property <bool> shown: root.is-admin || (idx >= 5 && idx != 8 && idx != 9 && idx != 10);
                                 height: shown ? 42px : 0px;
                                 visible: shown;
-                                SideItem { text: ["Lab details", "Report paper", "Tests", "People & passwords", "Data & backup", "My account", "Help", "About", "Integrated machines", "Email", "Photo & AI"][idx]; active: root.s-tab == idx; clicked => { root.s-tab = idx; } }
+                                SideItem { text: ["Lab details", "Report paper", "Tests", "People & passwords", "Data & backup", "My account", "Help", "About & Updates", "Integrated machines", "Email", "Photo & AI"][idx]; active: root.s-tab == idx; clicked => { root.s-tab = idx; } }
                             }
                         }
                     }
@@ -1804,6 +1805,19 @@ export component AppWindow inherits Window {
                                 Field { label: "Qualification / registration no."; text <=> root.s-qualification; }
                                 Rectangle { height: 4px; }
                                 Btn { text: "SAVE LAB DETAILS"; primary: true; clicked => { root.save-settings(); } }
+                            }
+                        }
+                        Panel {
+                            width: 420px; height: 330px;
+                            VerticalLayout {
+                                padding: 22px; spacing: 12px; alignment: start;
+                                Micro { text: "NEW PATIENT: THE MAIN BUTTON"; color: Theme.teal; }
+                                Text { text: "Choose what the big button on the New Patient screen does after it saves the patient. The change is saved at once."; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
+                                for o[i] in ["Show the bill, then ENTER RESULTS", "Print the bill at once", "Go straight to entering results", "Only save, ready for the next patient"]: Rectangle {
+                                    height: 38px; border-width: 1px; border-color: root.after-save == i ? Theme.ink : Theme.line; background: root.after-save == i ? Theme.ink : (oa.has-hover ? Theme.hover : Theme.paper);
+                                    Text { x: 12px; text: o; font-size: 13px; color: root.after-save == i ? white : Theme.ink; vertical-alignment: center; }
+                                    oa := TouchArea { clicked => { root.after-save = i; root.bill-prefs-save(); } mouse-cursor: pointer; }
+                                }
                             }
                         }
 
@@ -1907,7 +1921,7 @@ export component AppWindow inherits Window {
                                                     title: t.name; sub: t.code + "  ·  " + t.dept + (t.off ? "  ·  SWITCHED OFF" : ""); side: t.price; dim: t.off; active: root.te-id == t.id;
                                                     clicked => { root.te-open(t.id); }
                                                 }
-                                                if root.tests-admin.length == 0: Rectangle { height: 120px; Text { text: "No tests found. Press STANDARD LIST below to add the lab's ready-made tests."; font-size: 13px; color: Theme.muted; horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap; } }
+                                                if root.tests-admin.length == 0: Rectangle { height: 120px; Text { text: "No tests found. Press DEFAULT TESTS below to add the ready-made tests."; font-size: 13px; color: Theme.muted; horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap; } }
                                             }
                                         }
                                         Rectangle {
@@ -1915,7 +1929,8 @@ export component AppWindow inherits Window {
                                             Rectangle { y: 0px; height: 1px; background: Theme.line; }
                                             HorizontalLayout { padding: 11px; spacing: 8px;
                                                 Btn { text: "IMPORT…"; clicked => { root.import-tests(); } }
-                                                Btn { text: "STANDARD LIST"; clicked => { root.load-samples(); } }
+                                                Btn { text: "DEFAULT TESTS"; tone: Theme.error; clicked => { root.load-samples(); } }
+                                                Btn { text: "FETCH TESTS · SOON"; enabled: false; }
                                             }
                                         }
                                     }
@@ -2086,7 +2101,13 @@ export component AppWindow inherits Window {
                                                         VerticalLayout { alignment: end; padding-bottom: 1px; Pick { arrow-only: true; width: 28px; clearable: true; options: root.unit-choices; menu-width: 170px; picked(t) => { root.fp-unit = t; } } }
                                                     }
                                                 }
-                                                if root.fp-field == "Dropdown": Field { label: "Choices (separated by commas)"; placeholder: "Pale yellow, Yellow, Amber"; text <=> root.fp-options; }
+                                                if root.fp-field == "Dropdown": VerticalLayout { spacing: 4px;
+                                                    Micro { text: "CHOICES (SEPARATED BY COMMAS)"; }
+                                                    Rectangle { height: 84px; background: Theme.paper; border-width: 1px; border-color: Theme.line;
+                                                        TextEdit { x: 2px; y: 2px; width: parent.width - 4px; height: parent.height - 4px; text <=> root.fp-options; font-size: 13px; wrap: word-wrap; }
+                                                    }
+                                                    Text { text: "To highlight a choice in yellow on the report, type {H} after it. Example: NOT SEEN, +, ++ {H}, +++ {H}"; font-size: 11px; color: Theme.muted; wrap: word-wrap; }
+                                                }
                                                 if root.fp-field == "Numeric" || root.fp-field == "Multiple ranges": VerticalLayout { spacing: 10px;
                                                     Micro { text: "RESULT RANGE"; font-size: 10px; }
                                                     HorizontalLayout { spacing: 10px;
@@ -2105,7 +2126,7 @@ export component AppWindow inherits Window {
                                                     }
                                                 }
                                                 Field { label: "Result range to show in report"; placeholder: "Leave empty to print the range above"; text <=> root.fp-rtext; }
-                                                Field { label: "Formula (calculated from other fields)"; placeholder: "e.g. <Total_Bilirubin> - <Direct_Bilirubin>"; text <=> root.fp-formula; mono: true; }
+                                                Field { label: "Formula (calculated from other fields)"; placeholder: "e.g. <A> - <B>"; text <=> root.fp-formula; mono: true; }
                                                 Check { text: "This parameter is required"; checked: root.fp-required; toggled(v) => { root.fp-required = v; } }
                                                 Check { text: "Don't show this parameter in report"; checked: root.fp-hidden; toggled(v) => { root.fp-hidden = v; } }
                                                 Check { text: "Omit this from DLC total"; checked: root.fp-omit; toggled(v) => { root.fp-omit = v; } }
@@ -2174,6 +2195,7 @@ export component AppWindow inherits Window {
                                             HorizontalLayout { spacing: 10px;
                                                 Btn { text: root.ue-id == 0 ? "CREATE ACCOUNT" : "SAVE CHANGES"; primary: true; clicked => { root.ue-save(); } }
                                                 if root.ue-can-remove: Btn { text: "REMOVE THIS PERSON"; clicked => { root.ue-remove(); } }
+                                                if root.ue-id > 0 && root.ue-totp: Btn { text: "RESET TWO-STEP"; tone: Theme.error; clicked => { root.ue-totp-reset(); } }
                                                 Rectangle { horizontal-stretch: 1; }
                                             }
                                             Text { text: "Tell the person their username and password. They can change the password themselves under My account."; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
@@ -2255,8 +2277,48 @@ export component AppWindow inherits Window {
                                     Btn { text: "CHANGE PASSWORD"; primary: true; clicked => { root.change-my-password(); } }
                                 }
                             }
+                            VerticalLayout { width: 440px; spacing: 20px; alignment: start;
+                            Panel {
+                                width: 440px; height: root.tw-stage == 1 ? 640px : root.tw-stage == 3 ? 430px : 330px;
+                                VerticalLayout {
+                                    padding: 22px; spacing: 12px; alignment: start;
+                                    Micro { text: "TWO-STEP SIGN-IN (AUTHENTICATOR APP)"; color: Theme.teal; }
+                                    if root.tw-stage == 0: VerticalLayout { spacing: 10px;
+                                        Text { text: "Off"; font-size: 18px; font-weight: 700; color: Theme.ink; }
+                                        Text { text: "Adds a second step: after your password, LabDesk asks for a 6-digit code from an app on your phone (Google Authenticator, Microsoft Authenticator, Aegis and others). It works without internet."; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
+                                        Field { label: "Your password"; text <=> root.tw-pass; password: true; error: root.err-tw; edited(_) => { root.err-tw = ""; } accepted => { root.tw-begin(); } }
+                                        HorizontalLayout { alignment: start; Btn { text: "SET UP AUTHENTICATOR APP"; primary: true; tone: Theme.teal; clicked => { root.tw-begin(); } } }
+                                    }
+                                    if root.tw-stage == 1: VerticalLayout { spacing: 10px;
+                                        Text { text: "1. Scan this picture with the authenticator app"; font-size: 14px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
+                                        HorizontalLayout { alignment: center; Rectangle { background: white; border-width: 1px; border-color: Theme.line; width: 200px; height: 200px; Image { source: root.tw-qr; width: 190px; height: 190px; image-rendering: pixelated; } } }
+                                        Text { text: "Cannot scan? Type this key into the app instead:"; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
+                                        Text { text: root.tw-secret; font-family: Theme.mono; font-size: 14px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
+                                        Text { text: "2. Type the 6-digit code the app shows now"; font-size: 14px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
+                                        Field { label: "Code"; mono: true; text <=> root.tw-code; error: root.err-tw; edited(_) => { root.err-tw = ""; } accepted => { root.tw-confirm(); } }
+                                        HorizontalLayout { spacing: 10px; alignment: start;
+                                            Btn { text: "TURN ON"; primary: true; tone: Theme.teal; clicked => { root.tw-confirm(); } }
+                                            Btn { text: "CANCEL"; clicked => { root.tw-cancel(); } }
+                                        }
+                                    }
+                                    if root.tw-stage == 3: VerticalLayout { spacing: 10px;
+                                        Text { text: "Save your backup codes"; font-size: 18px; font-weight: 700; color: Theme.ink; }
+                                        Text { text: "Each code works once, if you lose your phone. Write them on paper and keep them safe. They are shown only now."; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
+                                        Rectangle { height: 100px; background: Theme.rail; border-radius: 6px; border-width: 1px; border-color: Theme.line;
+                                            Text { x: 14px; y: 12px; width: parent.width - 28px; text: root.tw-codes; font-family: Theme.mono; font-size: 14px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
+                                        }
+                                        HorizontalLayout { alignment: start; Btn { text: "I HAVE SAVED THEM"; primary: true; tone: Theme.teal; clicked => { root.tw-done(); } } }
+                                    }
+                                    if root.tw-stage == 2: VerticalLayout { spacing: 10px;
+                                        Text { text: "On"; font-size: 18px; font-weight: 700; color: Theme.teal; }
+                                        Text { text: "A code from your authenticator app is asked after your password. Backup codes left: " + root.tw-left + "."; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
+                                        Field { label: "Your password (to turn it off)"; text <=> root.tw-pass; password: true; error: root.err-tw; edited(_) => { root.err-tw = ""; } accepted => { root.tw-disable(); } }
+                                        HorizontalLayout { alignment: start; Btn { text: "TURN OFF"; tone: Theme.error; clicked => { root.tw-disable(); } } }
+                                    }
+                                }
+                            }
                             if root.is-admin: Panel {
-                                width: 400px; height: 300px;
+                                width: 440px; height: 300px;
                                 VerticalLayout {
                                     padding: 22px; spacing: 12px; alignment: start;
                                     Micro { text: "IF YOU FORGET YOUR PASSWORD"; color: Theme.pink; }
@@ -2264,6 +2326,7 @@ export component AppWindow inherits Window {
                                     Text { text: "With the recovery code an Admin can choose a new password from the sign-in screen (\"Forgot your password?\"). Keep the code somewhere safe, away from this computer, for example written on paper or on a USB drive.\n\nMaking a new code stops the old one from working."; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
                                     Btn { text: "MAKE A NEW RECOVERY CODE"; clicked => { root.new-recovery-code(); } }
                                 }
+                            }
                             }
                         } } }
 
@@ -2274,6 +2337,10 @@ export component AppWindow inherits Window {
                                 Micro { text: "HELP"; color: Theme.blue; }
                                 Text { text: "What do you want to do?"; font-size: 18px; font-weight: 700; color: Theme.ink; }
                                 Field { placeholder: "Type a word, for example: delete, backup, password, bill, doctor"; text <=> root.help-query; edited(t) => { root.help-edited(t); } }
+                                HorizontalLayout { spacing: 12px; alignment: start;
+                                    Btn { text: "OPEN FULL DOCUMENTATION ON THE WEBSITE"; primary: true; tone: Theme.primary; clicked => { root.open-docs(); } }
+                                    VerticalLayout { alignment: center; Text { text: "Needs internet. Step-by-step guides with pictures."; font-size: 12px; color: Theme.muted; } }
+                                }
                             }
                             for h in root.help-items: Rectangle {
                                 max-width: 760px; background: Theme.paper; border-width: 1px; border-color: Theme.line;
@@ -2317,15 +2384,13 @@ export component AppWindow inherits Window {
                                 Seg { label: "Read patient details from a photo at registration"; options: ["Off", "On"]; index <=> root.ai-read-patient; }
                                 Text { text: "When on, the New patient screen gets a button that fills name, age, gender and phone from a photo. Always check them before saving. Do not photograph Aadhaar or other government ID cards."; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
                                 Seg { label: "Photos after the values are confirmed"; options: ["Keep with the report", "Delete"]; index <=> root.ai-delete; }
+                                Seg { label: "Suggest the interpretation text of a test"; options: ["Off", "On"]; index <=> root.ai-interp; }
+                                Text { text: "When on, the box where you write a test's interpretation (Settings > Tests) gets a WRITE WITH AI button. Only the test name and its line names are sent. No patient and no result is ever sent. A doctor must read and correct the text before keeping it."; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
                                 if root.err-ai != "": Text { text: root.err-ai; color: Theme.red; font-size: 13px; font-weight: 600; wrap: word-wrap; }
                                 HorizontalLayout { spacing: 10px;
                                     Btn { text: "SAVE"; primary: true; tone: Theme.blue; clicked => { root.ai-save(); } }
                                     Rectangle { horizontal-stretch: 1; }
                                 }
-                                Rectangle { height: 1px; background: Theme.line; }
-                                Micro { text: "BETA UPDATES"; color: Theme.blue; }
-                                Seg { label: "Get test versions (beta) before everyone else"; options: ["No", "Yes"]; index <=> root.beta-on; }
-                                Text { text: "Beta versions are new features that are still being tested. Keep this on No unless the person who built LabDesk asked you to test one."; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
                             }
                         } } }
                         if root.s-tab == 9: PageIn { ScrollView { VerticalLayout { padding: 24px; spacing: 20px; alignment: start;
@@ -2384,7 +2449,7 @@ export component AppWindow inherits Window {
                         } } }
                         if root.s-tab == 7: PageIn { ScrollView { HorizontalLayout { padding: 28px; spacing: 24px; alignment: start;
                             Panel {
-                                width: 520px; height: 830px;
+                                width: 520px; height: 1150px;
                                 VerticalLayout {
                                     padding: 28px; spacing: 10px; alignment: start;
                                     HorizontalLayout { spacing: 14px; alignment: start;
@@ -2420,6 +2485,23 @@ export component AppWindow inherits Window {
                                     }
                                     Check { text: "Check for updates automatically"; checked: root.upd-auto; toggled(v) => { root.upd-auto-set(v); } }
                                     Text { text: "Only the version number is asked for. A new version is downloaded quietly, checked, and installed the next time LabDesk starts. Your data is backed up first and is never changed by an update."; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
+                                    if root.is-admin: Rectangle { height: 8px; }
+                                    if root.is-admin && root.beta-on == 0: VerticalLayout { spacing: 10px;
+                                        Micro { text: "TEST VERSIONS (BETA)"; color: Theme.error; }
+                                        Rectangle { background: #ba1a1a14; border-width: 1px; border-color: Theme.error; border-radius: 6px;
+                                            VerticalLayout { padding: 14px; spacing: 6px;
+                                                Text { text: "Use this at your own risk."; font-size: 13px; font-weight: 700; color: Theme.error; }
+                                                Text { text: "Beta versions are not stable. They can crash, show wrong screens, lose or damage data, or stop working after an update. Never test a beta on a lab that depends on LabDesk for daily work unless you have a fresh backup, and keep the stable version installed on another computer."; font-size: 12px; color: Theme.ink; wrap: word-wrap; }
+                                            }
+                                        }
+                                        Check { text: "I understand the risk and I have a recent backup"; checked: root.beta-ack; toggled(v) => { root.beta-ack = v; } }
+                                        HorizontalLayout { alignment: start; Btn { text: "TURN ON BETA UPDATES"; tone: Theme.error; primary: true; enabled: root.beta-ack; clicked => { root.beta-on = 1; } } }
+                                    }
+                                    if root.is-admin && root.beta-on == 1: VerticalLayout { spacing: 10px;
+                                        Micro { text: "TEST VERSIONS (BETA) ARE ON"; color: Theme.error; }
+                                        Text { text: "LabDesk will offer beta versions. Remember: they can crash or damage data. Turning this off stops beta offers; the beta you already have stays installed until a newer stable version is out."; font-size: 12px; color: Theme.ink; wrap: word-wrap; }
+                                        HorizontalLayout { alignment: start; Btn { text: "TURN OFF BETA UPDATES"; clicked => { root.beta-ack = false; root.beta-on = 0; } } }
+                                    }
                                 }
                             }
                             Panel {
@@ -2466,12 +2548,22 @@ export component AppWindow inherits Window {
                             VerticalLayout { alignment: center; spacing: 6px; StatusChip { status: root.r-status; x: parent.width - self.width; } Micro { text: root.r-money; horizontal-alignment: right; } }
                         }
                     }
+                    if root.r-review != 0: Rectangle {
+                        height: 46px; border-radius: 6px; background: root.r-review == 2 ? #ba1a1a14 : #b4530914; border-width: 1px; border-color: root.r-review == 2 ? Theme.error : Theme.amber;
+                        HorizontalLayout { padding-left: 14px; padding-right: 14px; spacing: 12px;
+                            Text { text: root.r-review == 2 ? "REJECTED" : "ON HOLD"; font-size: 12px; font-weight: 700; letter-spacing: 0.8px; color: root.r-review == 2 ? Theme.error : Theme.amber; vertical-alignment: center; }
+                            Text { text: root.r-review-note; font-size: 13px; color: Theme.ink; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        }
+                    }
                     HorizontalLayout {
                         spacing: 8px; height: 36px;
                         Btn { text: "SAVE"; enabled: root.r-can-save; clicked => { root.save-draft(); } }
                         if root.r-can-save || root.r-photos > 0: Btn { text: root.r-photos > 0 ? "PHOTOS (" + root.r-photos + ")" : "PHOTO / AI"; clicked => { root.ph-open(0); } }
                         if root.r-has-quick: Btn { text: root.r-quick ? "SHOW ALL LINES" : "QUICK VIEW"; clicked => { root.toggle-quick(); } }
                         Btn { text: "APPROVE"; primary: true; tone: Theme.green; enabled: root.r-can-approve; clicked => { root.approve(); } }
+                        if root.r-review == 0 && root.r-can-review: Btn { text: "HOLD"; tone: Theme.amber; clicked => { root.review-hold(); } }
+                        if root.r-review == 0 && root.r-can-review: Btn { text: "REJECT"; tone: Theme.error; clicked => { root.review-reject(); } }
+                        if root.r-review != 0 && root.r-can-review: Btn { text: "RELEASE"; primary: true; tone: Theme.amber; clicked => { root.review-release(); } }
                         Btn { text: "CORRECT"; tone: Theme.amber; enabled: root.r-can-correct; clicked => { root.ask-correction(); } }
                         Btn { text: "MARK DELIVERED"; primary: true; tone: Theme.blue; enabled: root.r-can-deliver; clicked => { root.deliver(); } }
                         Rectangle { horizontal-stretch: 1; }
@@ -2587,7 +2679,7 @@ export component AppWindow inherits Window {
                 Rectangle { width: 8px; height: 8px; y: (parent.height - self.height) / 2; border-radius: 4px; background: Theme.green; }
                 Micro { text: "WORKS OFFLINE  ·  DATA STAYS ON THIS COMPUTER"; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
-                Micro { text: "LABDESK"; vertical-alignment: center; }
+                Micro { text: root.is-beta ? "LABDESK BETA" : "LABDESK"; color: root.is-beta ? Theme.error : Theme.muted; font-weight: root.is-beta ? 700 : 600; vertical-alignment: center; }
             }
         }
     }
@@ -2621,7 +2713,15 @@ export component AppWindow inherits Window {
                         Text { text: root.auth-first-run ? "Welcome! Let's set up your lab" : root.auth-forgot ? "Forgot your password?" : "Welcome back"; font-size: 22px; font-weight: 700; color: Theme.ink; horizontal-alignment: center; }
                         Text { text: root.auth-first-run ? "Create the Admin account. You will use it to add your team and set up reports." : root.auth-forgot ? "No problem. You can choose a new one." : "Please sign in to continue."; font-size: 13px; color: Theme.muted; horizontal-alignment: center; wrap: word-wrap; }
                         Rectangle { height: 4px; }
-                        if !root.auth-first-run && !root.auth-forgot: VerticalLayout {
+                        if !root.auth-first-run && !root.auth-forgot && root.l-stage == 1: VerticalLayout {
+                            spacing: 12px;
+                            Text { text: "Two-step sign-in"; font-size: 16px; font-weight: 700; color: Theme.ink; horizontal-alignment: center; }
+                            Text { text: "Open your authenticator app and type the 6-digit code for LabDesk. If you lost your phone, type one of your backup codes."; font-size: 13px; color: Theme.muted; wrap: word-wrap; horizontal-alignment: center; }
+                            Field { label: "Code"; mono: true; text <=> root.l-code; error: root.err-login; edited(_) => { root.err-login = ""; } accepted => { root.login-code(); } }
+                            Btn { text: "VERIFY"; primary: true; height: 44px; clicked => { root.login-code(); } }
+                            Text { text: "Back"; font-size: 13px; color: Theme.blue; horizontal-alignment: center; TouchArea { clicked => { root.login-code-back(); } mouse-cursor: pointer; } }
+                        }
+                        if !root.auth-first-run && !root.auth-forgot && root.l-stage == 0: VerticalLayout {
                             spacing: 12px;
                             Field { label: "Username"; text <=> root.l-user; error: root.err-login != "" ? " " : ""; edited(_) => { root.err-login = ""; } accepted => { root.sign-in(); } }
                             Field { label: "Password"; text <=> root.l-pass; password: true; error: root.err-login; edited(_) => { root.err-login = ""; } accepted => { root.sign-in(); } }
@@ -2905,6 +3005,53 @@ export component AppWindow inherits Window {
         }
     }
 
+    // ---------- bill shown after saving a patient ----------
+    Rectangle {
+        x: 0px; y: 0px; width: root.width; height: root.height;
+        visible: root.bpveil > 0.01; opacity: root.bpveil; background: #14130f70;
+        TouchArea { }
+        VerticalLayout { alignment: center;
+            HorizontalLayout { alignment: center;
+                Rectangle {
+                    width: 520px; height: min(620px, root.height - 40px); y: (1 - root.bpveil) * 18px;
+                    background: Theme.paper; border-width: 1px; border-color: Theme.ink;
+                    drop-shadow-blur: 34px; drop-shadow-color: #14130f50; drop-shadow-offset-y: 12px;
+                    Rectangle { y: 0px; height: 5px; background: Theme.primary; }
+                    VerticalLayout { padding: 26px; padding-top: 30px; spacing: 10px;
+                        Micro { text: "PATIENT SAVED  ·  BILL"; color: Theme.teal; }
+                        Text { text: root.bp-lab; font-family: Theme.display; font-size: 18px; font-weight: 700; color: Theme.ink; overflow: elide; }
+                        Text { text: root.bp-patient; font-size: 16px; font-weight: 700; color: Theme.ink; overflow: elide; }
+                        Text { text: root.bp-meta; font-size: 12px; color: Theme.muted; overflow: elide; }
+                        Rectangle { height: 1px; background: Theme.line; }
+                        Rectangle { vertical-stretch: 1; min-height: 60px; clip: true;
+                            ScrollView {
+                                VerticalLayout { spacing: 6px; alignment: start;
+                                    for b in root.bp-items: HorizontalLayout { spacing: 8px; height: 22px;
+                                        Text { text: b.name; horizontal-stretch: 1; font-size: 13px; color: Theme.ink; vertical-alignment: center; overflow: elide; }
+                                        Text { text: b.price; font-family: Theme.mono; font-size: 13px; color: Theme.ink; vertical-alignment: center; }
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.line; }
+                        HorizontalLayout { Micro { text: "SUBTOTAL"; } Rectangle { horizontal-stretch: 1; } Text { text: root.bp-sub; font-family: Theme.mono; font-size: 13px; color: Theme.ink; } }
+                        HorizontalLayout { Micro { text: "DISCOUNT"; } Rectangle { horizontal-stretch: 1; } Text { text: root.bp-disc; font-family: Theme.mono; font-size: 13px; color: Theme.ink; } }
+                        HorizontalLayout { Micro { text: "PAID"; } Rectangle { horizontal-stretch: 1; } Text { text: root.bp-paid; font-family: Theme.mono; font-size: 13px; color: Theme.green; } }
+                        HorizontalLayout { Micro { text: "BALANCE DUE"; } Rectangle { horizontal-stretch: 1; } Text { text: root.bp-due; font-family: Theme.mono; font-size: 13px; color: Theme.red; } }
+                        HorizontalLayout { Micro { text: "TOTAL"; vertical-alignment: center; } Rectangle { horizontal-stretch: 1; } Text { text: root.bp-total; font-family: Theme.display; font-size: 26px; font-weight: 700; color: Theme.ink; } }
+                        HorizontalLayout { spacing: 8px;
+                            Btn { text: "PRINT BILL"; height: 36px; clicked => { root.bp-print(); } }
+                            Btn { text: "OPEN AS PDF"; height: 36px; clicked => { root.bp-pdf(); } }
+                            Rectangle { horizontal-stretch: 1; }
+                            Btn { text: "CLOSE"; height: 36px; clicked => { root.bp-close(); } }
+                        }
+                        Btn { text: "ENTER RESULTS"; primary: true; tone: Theme.primary; height: 42px; clicked => { root.bp-results(); } }
+                    }
+                }
+            }
+        }
+    }
+
     // ---------- comment / interpretation / guidelines ----------
     Rectangle {
         x: 0px; y: 0px; width: root.width; height: root.height;
@@ -2921,6 +3068,8 @@ export component AppWindow inherits Window {
                         Text { text: root.ci-title; font-size: 20px; font-weight: 700; color: Theme.ink; }
                         TextEdit { text <=> root.ci-text; vertical-stretch: 1; font-size: 13px; wrap: word-wrap; }
                         HorizontalLayout { spacing: 10px; alignment: end;
+                            if root.ci-can-ai: Btn { text: root.ci-ai-busy ? "WRITING…" : "WRITE WITH AI"; tone: Theme.tertiary; enabled: !root.ci-ai-busy; clicked => { root.ci-ai(); } }
+                            Rectangle { horizontal-stretch: 1; }
                             Btn { text: "CANCEL"; clicked => { root.ci-cancel(); } }
                             Btn { text: "KEEP THIS TEXT"; primary: true; clicked => { root.ci-save(); } }
                         }

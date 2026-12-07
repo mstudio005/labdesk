@@ -4,6 +4,31 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+- A report with more than one test no longer cuts a test in half at the page end. A test that does not fit in the space left starts on the next page.
+- New Patient: chosen tests move to the top of the list, every chosen test is listed with its price in the bill, and the total adds them all up. A test with no price set shows "no price" in amber.
+
+### Changed
+- The choices box in the test editor wraps long lists instead of running off the side.
+
+
+### Added
+- Dropdown choices can be highlighted in yellow on the report: type {H} after a choice, for example `NOT SEEN, +, ++ {H}, +++ {H}`.
+- New Patient screen redesigned: patient, tests and bill side by side so everything is visible, department chips, a SELECTED badge, and CLEAR FORM.
+- **A main button on New Patient** that saves the patient and then does what the lab chose in Settings > Lab details: show the bill in a window with ENTER RESULTS under it (default), print the bill at once, go straight to results, or only save. JUST SAVE is always there.
+- Nicer tick in check boxes; the notification no longer shows square corners.
+- **Hold and Reject** on a report. The doctor can put a report on hold (for example, waiting for a repeat sample) or reject it (for example, a spoiled sample) with a short reason. Such a report shows ON HOLD or REJECTED in the lists and cannot be approved until it is released.
+- **Authenticator app sign-in** (optional). In Settings > My account a person can turn on a second step: a 6-digit code from an app such as Google Authenticator or Microsoft Authenticator. It works without internet. Eight backup codes are made, and an Admin can reset it for someone who lost their phone.
+- **Write interpretation with AI** (BETA, off by default). In the test's interpretation box, WRITE WITH AI suggests a general text from the test name only. No patient and no result is sent.
+- **Open the full documentation** on the website from Help.
+- The bottom corner says LABDESK BETA while beta versions are on.
+
+### Changed
+- The beta switch moved to Settings > About & Updates (renamed), with a clear warning that beta versions can crash or damage data.
+- In Settings > Tests, STANDARD LIST is now DEFAULT TESTS (red, asks for your password) and FETCH TESTS (marked as coming soon).
+- Whole program: cleaner header, buttons and labels, and a glassy notification below the header.
+- The data file is upgraded to version 6. Make a backup first: after this, an older LabDesk cannot open the data.
+
 ## [1.1.0-beta.2] - Test version: new Home screen
 
 This is a beta (test) version. Only the Home screen and the look of the program changed. If you do not like the new look, tell us.
@@ -24,7 +49,7 @@ This is a beta (test) version. New features that are still being tested are mark
 - **Read results from a photo with AI (BETA, off by default)**. An Admin turns it on in Settings > Photo & AI. The AI only fills a draft: every value is shown next to the photo for a person to check or change, and the doctor still approves the report. Choose your own local or self-hosted model (private), or Claude, Gemini or OpenAI (marked PRIVACY RISK, because the photo goes to that company).
 - **Privacy mode** for AI: cover the name and other personal details on the photo with black boxes before anything is sent. Full photo mode sends everything and is more accurate.
 - **Fill the patient's details from a photo** on the New patient screen (separate switch, off by default).
-- **What's new** screen after an update, and a "Get test versions (beta)" switch in Settings > Photo & AI.
+- **What's new** screen after an update, and a "Get test versions (beta)" switch in Settings > About & Updates.
 - Terms of Use and Privacy version 2: explains the photo and AI features. You are asked to agree again once.
 
 ### Changed

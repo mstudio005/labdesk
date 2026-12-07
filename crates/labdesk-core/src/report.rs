@@ -211,7 +211,8 @@ fn rows_for(t: &OrderTest, patient: &Patient) -> Vec<Row> {
         if p.field == "Rich Text" { continue; }
         if p.field == "Title" { out.push(Row { name: p.name.clone(), value: String::new(), flag: String::new(), unit: String::new(), range: String::new(), title: true }); continue; }
         let Some(r) = t.results.iter().find(|r| r.parameter_id == p.id).filter(|r| !r.value.trim().is_empty()) else { continue };
-        out.push(Row { name: p.name.clone(), value: r.value.clone(), flag: r.flag.clone(), unit: p.unit.clone(), range: result_range(p, r.range_text.as_deref(), patient), title: false });
+        let flag = if r.flag.is_empty() && p.is_flagged_choice(&r.value) { "A".to_string() } else { r.flag.clone() };
+        out.push(Row { name: p.name.clone(), value: r.value.clone(), flag, unit: p.unit.clone(), range: result_range(p, r.range_text.as_deref(), patient), title: false });
     }
     // drop section titles that have nothing under them
     let keep: Vec<bool> = (0..out.len()).map(|i| !out[i].title || out.get(i + 1).is_some_and(|n| !n.title)).collect();
@@ -321,6 +322,7 @@ fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String)> {
 
     // ---- results ----
     let mut last_dept = String::new();
+    let mut printed_any = false;
     for t in &approved {
         let rows = rows_for(t, &o.patient);
         if rows.is_empty() { continue; }
@@ -329,7 +331,26 @@ fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String)> {
         let tr = if graphs.is_some() { left + cw * 0.64 } else { right };
         let cwt = tr - left;
         let cols = if graphs.is_some() { [0.0, 0.33 * cwt, 0.55 * cwt, 0.70 * cwt] } else { [0.0, 0.40 * cwt, 0.60 * cwt, 0.74 * cwt] };
-        let dept_changed = t.department.trim().to_uppercase() != last_dept;
+        // A test that would be cut in half by the page end starts on a fresh page instead, as long as it fits on one page.
+        let est = {
+            let mut h = 16.0 * k + 17.0 * k + 3.0 + 28.0 + 14.0 * k;
+            for r in &rows {
+                if r.title { h += 19.0 * k; continue; }
+                let flagged = !r.flag.is_empty() && r.flag != "A";
+                let val_w = cols[2] - cols[1] - 8.0 - if flagged { 26.0 } else { 0.0 };
+                let n = l.m.wrap(&r.name, cols[1] - 10.0, 9.5 * k, false).len().max(l.m.wrap(&r.value, val_w, 9.5 * k, flagged).len()).max(l.m.wrap(&r.range, cwt - cols[3] - 8.0, 8.8 * k, false).len());
+                h += n as f32 * 12.0 * k + 6.0 * k;
+            }
+            if graphs.is_some() { h = h.max(3.0 * 92.0 * k + 2.0 * 22.0 * k + 60.0); }
+            let note = t.config.comment.trim();
+            if !note.is_empty() { h += 11.0 * (l.m.wrap(&format!("Note: {note}"), cw - 8.0, 8.5, false).len() as f32) + 4.0; }
+            if t.config.show_interpretation { let i = strip_html(&t.config.interpretation); let i = i.trim(); if !i.is_empty() { h += 13.0 + 11.0 * i.lines().map(|p| l.m.wrap(p.trim(), cw - 8.0, 8.8, false).len().max(1) as f32).sum::<f32>(); } }
+            h
+        };
+        let fresh_room = l.bottom - l.top - if l.header == Header::Text { 70.0 } else { 0.0 };
+        let page_has_content = l.y > l.top + if l.header == Header::Text { 80.0 } else { 1.0 };
+        if printed_any && page_has_content && l.y + est > l.bottom && est <= fresh_room { l.new_page(); }
+        let dept_changed = t.department.trim().to_uppercase() != last_dept || l.y <= l.top + if l.header == Header::Text { 80.0 } else { 1.0 };
         // keep department + test name + column headings + first row together
         l.need(if graphs.is_some() { 340.0 * k } else if dept_changed { 92.0 * k } else { 70.0 * k });
         if dept_changed && !t.department.trim().is_empty() {
@@ -375,13 +396,13 @@ fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String)> {
             let lh = 12.0 * k;
             let h = n as f32 * lh + 6.0 * k;
             if l.need(h) { heading(&mut l, true); }
-            if flagged { let ty = l.y - 1.0; rect_fill(&mut l, left, ty, tr - left, h - 0.5, if r.flag == "Critical" { (251, 228, 226) } else { (252, 241, 226) }); }
+            if flagged { let ty = l.y - 1.0; rect_fill(&mut l, left, ty, tr - left, h - 0.5, match r.flag.as_str() { "Critical" => (251, 228, 226), "A" => (255, 244, 150), _ => (252, 241, 226) }); }
             let y0 = l.y + 12.0 * k;
             let big = graphs.is_some() && matches!(r.name.as_str(), "WBC" | "RBC" | "HGB" | "PLT");
             for (i, s) in name_lines.iter().enumerate() { l.text(left + 4.0, y0 + i as f32 * lh, s.clone(), if big { 10.5 * k } else { 9.5 * k }, big, INK, Align::Left); }
             let color = if r.flag == "Critical" { RED } else { INK };
             for (i, s) in val_lines.iter().enumerate() { l.text(left + cols[1] + 4.0, y0 + i as f32 * lh, s.clone(), 9.5 * k, flagged, color, Align::Left); }
-            if flagged {
+            if flagged && r.flag != "A" {
                 let w = l.m.width(&val_lines[0], 9.5 * k, true);
                 let tag = match r.flag.as_str() { "Critical" => "CRIT", f => f };
                 l.text(left + cols[1] + 4.0 + w + 5.0, y0, tag, 7.5 * k, true, color, Align::Left);
@@ -417,6 +438,7 @@ fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String)> {
             }
         }
         l.y += 14.0 * k;
+        printed_any = true;
     }
     if !o.notes.trim().is_empty() {
         let label_w = l.m.width("Remarks: ", 9.0, true);

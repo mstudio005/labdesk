@@ -3,7 +3,7 @@
 
 //! Connects the LabDesk screens to `labdesk-core`. No lab rules live here: this file reads what the
 //! person typed, asks the core to do the work, and shows the answer (numbers, inline field errors, toasts).
-use crate::{diag, fmt, AnBar, AnKpi, AnRow, AppWindow, SmRow, TrPoint, CountRow, DeletedRow, HelpRow, ARow, FRow, OrderRow, ParamRow, PatRow, PayRow, SumRow, MachRow, MachItemRow, HistRow, CandRow, TestAdminRow, TestRow, TreeRow, UserRow};
+use crate::{diag, fmt, BillItem, AnBar, AnKpi, AnRow, AppWindow, SmRow, TrPoint, CountRow, DeletedRow, HelpRow, ARow, FRow, OrderRow, ParamRow, PatRow, PayRow, SumRow, MachRow, MachItemRow, HistRow, CandRow, TestAdminRow, TestRow, TreeRow, UserRow};
 use crate::updater;
 use labdesk_core::calc::{calculate_results, flag_for, result_range};
 use labdesk_core::{Actor, BackupSettings, Error, NewOrder, NewPatient, Order, OrderItem, Parameter, Profile, Referral, ResultInput, ResultRow, Role, Store, TestConfig, TestDef, User};
@@ -15,6 +15,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 mod photo;
+mod security;
 
 /// Eight made-up tests so a new lab can try the app. Not a clinical reference.
 pub const DEMO_CATALOGUE: &str = include_str!("../demo-catalogue.json");
@@ -54,7 +55,7 @@ impl Default for Options { fn default() -> Self { Self::new() } }
 struct MailDone { result: Result<(), String>, order: i64, to: String }
 /// An action waiting for the person to answer the "Are you sure?" box.
 #[derive(Clone, Copy, PartialEq)]
-enum Pending { SendEmail(i64), SamePerson(i64), SaveUser, CreateUser, RemoveUser(i64), NewRecovery, DeleteOrder(i64), Restore, RestoreFirstRun }
+enum Pending { SendEmail(i64), SamePerson(i64), SaveUser, CreateUser, RemoveUser(i64), NewRecovery, DeleteOrder(i64), Restore, RestoreFirstRun, DefaultTests, Hold(i64), Reject(i64), ResetTotp(i64) }
 
 struct State {
     store: Store,
@@ -88,6 +89,9 @@ struct State {
     orders: Rc<VecModel<OrderRow>>,
     attention: Rc<VecModel<OrderRow>>,
     tests: Rc<VecModel<TestRow>>,
+    bill_items: Rc<VecModel<BillItem>>,
+    dept_chips: Rc<VecModel<SharedString>>,
+    dept_sel: String,
     params: Rc<VecModel<ParamRow>>,
     filters: Rc<VecModel<SharedString>>,
     pats: Rc<VecModel<PatRow>>,
@@ -116,17 +120,19 @@ struct State {
 #[derive(Clone, Copy)]
 enum PayTarget { Order(i64), Patient(i64) }
 
-pub struct Ctl { ph: RefCell<photo::PhotoState>, ph_timer: Timer, ai_rx: RefCell<Option<std::sync::mpsc::Receiver<photo::AiDone>>>, ai_timer: Timer, ai_last: RefCell<(String, String)>, mail_rx: RefCell<Option<std::sync::mpsc::Receiver<MailDone>>>, mail_timer: Timer, win_drag: std::cell::Cell<(f32, f32)>, win_normal: std::cell::Cell<(f32, f32)>, upd_again: Timer, win_timer: Timer, crash_text: RefCell<String>, upd_rx: RefCell<Option<std::sync::mpsc::Receiver<updater::Outcome>>>, upd_timer: Timer, print_after: std::cell::Cell<bool>, rx: RefCell<Option<std::sync::mpsc::Receiver<String>>>, rx_timer: Timer, capture: RefCell<Option<labdesk_core::capture::Capture>>, ui: Weak<AppWindow>, st: RefCell<State>, opts: Options, toast_timer: Timer, lock_timer: Timer, backup_timer: Timer, me: RefCell<std::rc::Weak<Ctl>> }
+pub struct Ctl { sec: RefCell<security::SecState>, ph: RefCell<photo::PhotoState>, ph_timer: Timer, ai_rx: RefCell<Option<std::sync::mpsc::Receiver<photo::AiDone>>>, ai_timer: Timer, ai_last: RefCell<(String, String)>, mail_rx: RefCell<Option<std::sync::mpsc::Receiver<MailDone>>>, mail_timer: Timer, win_drag: std::cell::Cell<(f32, f32)>, win_normal: std::cell::Cell<(f32, f32)>, upd_again: Timer, win_timer: Timer, crash_text: RefCell<String>, upd_rx: RefCell<Option<std::sync::mpsc::Receiver<updater::Outcome>>>, upd_timer: Timer, print_after: std::cell::Cell<bool>, rx: RefCell<Option<std::sync::mpsc::Receiver<String>>>, rx_timer: Timer, capture: RefCell<Option<labdesk_core::capture::Capture>>, ui: Weak<AppWindow>, st: RefCell<State>, opts: Options, toast_timer: Timer, lock_timer: Timer, backup_timer: Timer, me: RefCell<std::rc::Weak<Ctl>> }
 
 /// Connect `ui` to `store` and show the home screen. Keep the returned handle alive while the UI runs.
 pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
-    let st = State { quick_view: false, store, user: None, pending: None, restore_file: None, doctors: Rc::new(VecModel::default()), help: Rc::new(VecModel::default()), deleted: Rc::new(VecModel::default()), te_base: None, tp: vec![], sel: vec![], te_cfg: TestConfig::default(), fp_ranges: None, ar: vec![], ci_kind: 0, interp_plain: String::new(), copy_ids: vec![], copy_model: Rc::new(VecModel::default()), ar_model: Rc::new(VecModel::default()), admin_tests: Rc::new(VecModel::default()), row_model: Rc::new(VecModel::default()), users: Rc::new(VecModel::default()), selected: BTreeSet::new(), order: None, entries: HashMap::new(),
+    let st = State { quick_view: false, store, user: None, pending: None, restore_file: None, doctors: Rc::new(VecModel::default()), help: Rc::new(VecModel::default()), deleted: Rc::new(VecModel::default()), te_base: None, tp: vec![], sel: vec![], te_cfg: TestConfig::default(), fp_ranges: None, ar: vec![], ci_kind: 0, interp_plain: String::new(), copy_ids: vec![], copy_model: Rc::new(VecModel::default()), ar_model: Rc::new(VecModel::default()), admin_tests: Rc::new(VecModel::default()), bill_items: Rc::new(VecModel::default()), dept_chips: Rc::new(VecModel::default()), dept_sel: String::new(), row_model: Rc::new(VecModel::default()), users: Rc::new(VecModel::default()), selected: BTreeSet::new(), order: None, entries: HashMap::new(),
         orders: Rc::new(VecModel::default()), attention: Rc::new(VecModel::default()), tests: Rc::new(VecModel::default()),
         params: Rc::new(VecModel::default()), filters: Rc::new(VecModel::default()),
         pats: Rc::new(VecModel::default()), finds: Rc::new(VecModel::default()), pat_tests: Rc::new(VecModel::default()), pat_tree: Rc::new(VecModel::default()), linked: None, matches: Rc::new(VecModel::default()), skip_match: false, pay_target: None, pat_pays: Rc::new(VecModel::default()), ap_rows: Rc::new(VecModel::default()), sm_rows: Rc::new(VecModel::default()), trends: vec![], tr_points: Rc::new(VecModel::default()), tr_names: Rc::new(VecModel::default()), sc_rows: Rc::new(VecModel::default()), mach_list: Rc::new(VecModel::default()), md_items: Rc::new(VecModel::default()), md_hists: Rc::new(VecModel::default()), md_cands: Rc::new(VecModel::default()) };
     ui.set_orders(ModelRc::from(st.orders.clone()));
     ui.set_attention(ModelRc::from(st.attention.clone()));
     ui.set_tests(ModelRc::from(st.tests.clone()));
+    ui.set_bill_items(ModelRc::from(st.bill_items.clone()));
+    ui.set_dept_chips(ModelRc::from(st.dept_chips.clone()));
     ui.set_params(ModelRc::from(st.params.clone()));
     ui.set_filter_labels(ModelRc::from(st.filters.clone()));
     ui.set_tests_admin(ModelRc::from(st.admin_tests.clone()));
@@ -156,12 +162,25 @@ pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
     ui.set_md_hists(ModelRc::from(st.md_hists.clone()));
     ui.set_md_cands(ModelRc::from(st.md_cands.clone()));
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
+    ui.set_is_beta(env!("CARGO_PKG_VERSION").contains('-') || updater::beta_enabled(&opts.data_dir));
     ui.set_about_path(opts.db_path.display().to_string().into());
-    let c = Rc::new(Ctl { ph: RefCell::new(photo::PhotoState::default()), ph_timer: Timer::default(), ai_rx: RefCell::new(None), ai_timer: Timer::default(), ai_last: RefCell::new((String::new(), String::new())), mail_rx: RefCell::new(None), mail_timer: Timer::default(), win_drag: std::cell::Cell::new((0.0, 0.0)), win_normal: std::cell::Cell::new((1360.0, 820.0)), upd_again: Timer::default(), win_timer: Timer::default(), crash_text: RefCell::new(String::new()), upd_rx: RefCell::new(None), upd_timer: Timer::default(), print_after: std::cell::Cell::new(false), rx: RefCell::new(None), rx_timer: Timer::default(), capture: RefCell::new(None), ui: ui.as_weak(), st: RefCell::new(st), opts, toast_timer: Timer::default(), lock_timer: Timer::default(), backup_timer: Timer::default(), me: RefCell::new(std::rc::Weak::new()) });
+    let c = Rc::new(Ctl { sec: RefCell::new(security::SecState::default()), ph: RefCell::new(photo::PhotoState::default()), ph_timer: Timer::default(), ai_rx: RefCell::new(None), ai_timer: Timer::default(), ai_last: RefCell::new((String::new(), String::new())), mail_rx: RefCell::new(None), mail_timer: Timer::default(), win_drag: std::cell::Cell::new((0.0, 0.0)), win_normal: std::cell::Cell::new((1360.0, 820.0)), upd_again: Timer::default(), win_timer: Timer::default(), crash_text: RefCell::new(String::new()), upd_rx: RefCell::new(None), upd_timer: Timer::default(), print_after: std::cell::Cell::new(false), rx: RefCell::new(None), rx_timer: Timer::default(), capture: RefCell::new(None), ui: ui.as_weak(), st: RefCell::new(st), opts, toast_timer: Timer::default(), lock_timer: Timer::default(), backup_timer: Timer::default(), me: RefCell::new(std::rc::Weak::new()) });
     *c.me.borrow_mut() = Rc::downgrade(&c);
 
     macro_rules! on { ($setter:ident, |$c:ident $(, $a:ident)*| $body:expr) => {{ let $c = c.clone(); ui.$setter(move |$($a),*| $body); }}; }
     on!(on_navigate, |c, i| c.navigate(i));
+    on!(on_ci_ai, |c| c.ci_ai());
+    on!(on_login_code, |c| c.login_code());
+    on!(on_login_code_back, |c| c.login_code_back());
+    on!(on_tw_begin, |c| c.tw_begin());
+    on!(on_tw_confirm, |c| c.tw_confirm());
+    on!(on_tw_cancel, |c| c.tw_cancel());
+    on!(on_tw_done, |c| c.tw_done());
+    on!(on_tw_disable, |c| c.tw_disable());
+    on!(on_ue_totp_reset, |c| c.ue_totp_ask_reset());
+    on!(on_review_hold, |c| c.review_ask("Hold"));
+    on!(on_review_reject, |c| c.review_ask("Rejected"));
+    on!(on_review_release, |c| c.review_release());
     on!(on_home_toggle, |c, i| c.home_toggle(i));
     on!(on_home_reset, |c| c.home_reset());
     on!(on_pat_query_edited, |c| c.refresh_patients());
@@ -173,6 +192,13 @@ pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
     on!(on_refresh_orders, |c| c.refresh_orders());
     on!(on_open_order, |c, id| c.open_order(id as i64));
     on!(on_toggle_test, |c, id| c.toggle_test(id as i64));
+    on!(on_dept_pick, |c, d| c.pick_dept(d.as_str()));
+    on!(on_clear_form, |c| c.clear_form());
+    on!(on_register_only, |c| c.register_with(Some(3)));
+    on!(on_bp_print, |c| c.make_bill_with(true));
+    on!(on_bp_pdf, |c| c.make_bill_with(false));
+    on!(on_bp_close, |c| { c.ui().set_bp_shown(false); c.st.borrow_mut().order = None; });
+    on!(on_bp_results, |c| { c.ui().set_bp_shown(false); let o = c.st.borrow_mut().order.take(); if let Some(o) = o { c.show_order(o); } });
     on!(on_test_query_edited, |c, _q| c.refresh_tests());
     on!(on_bill_changed, |c| c.refresh_bill());
     on!(on_register, |c| c.register());
@@ -286,7 +312,12 @@ pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
     on!(on_ph_back, |c| c.photo_back());
     on!(on_ai_save, |c| c.ai_save());
     on!(on_ai_clear_key, |c| c.ai_clear_key());
-    on!(on_beta_changed, |c, v| { updater::set_beta(&c.opts.data_dir, v == 1); c.toast(if v == 1 { "Beta updates are on. LabDesk will offer test versions." } else { "Beta updates are off." }, false); });
+    on!(on_beta_changed, |c, v| {
+        let was = updater::beta_enabled(&c.opts.data_dir);
+        updater::set_beta(&c.opts.data_dir, v == 1);
+        c.ui().set_is_beta(v == 1 || env!("CARGO_PKG_VERSION").contains('-'));
+        if was != (v == 1) { c.toast(if v == 1 { "Beta updates are on. LabDesk will offer test versions." } else { "Beta updates are off." }, false); }
+    });
     on!(on_wn_close, |c| c.ui().set_wn_shown(false));
     on!(on_mach_dismiss, |c| c.machine_dismiss());
     on!(on_mach_remove, |c| c.machine_remove());
@@ -312,7 +343,7 @@ pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
     on!(on_save_settings, |c| c.save_settings());
     on!(on_print_test_page, |c| c.print_test_page());
     on!(on_import_tests, |c| c.import_tests());
-    on!(on_load_samples, |c| c.load_samples());
+    on!(on_load_samples, |c| c.ask(Pending::DefaultTests, "Put the default tests back?", "The ready-made tests that come with LabDesk will be written again. If you changed one of them (its name, normal ranges, lines or price), your change is replaced by the original, and its price goes back to zero. Tests you added yourself are not touched.\n\nPlease type your own password to confirm.", "YES, RESET DEFAULT TESTS", true));
     on!(on_backup_now, |c| c.backup_now());
     on!(on_dismiss_toast, |c| c.hide_toast());
     on!(on_make_bill, |c| c.make_bill());
@@ -331,6 +362,7 @@ pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
     on!(on_restore_deleted, |c, id| c.restore_deleted(id as i64));
     on!(on_help_edited, |c, t| c.refresh_help(t.as_str()));
     on!(on_make_problem_report, |c| c.problem_report());
+    on!(on_open_docs, |c| c.open_url("https://labdesk.mutaib.me/docs/"));
     on!(on_open_github, |c| c.open_url("https://github.com/mstudio005"));
     on!(on_open_data_folder, |c| { let d = c.opts.data_dir.clone(); c.open_path(&d); });
 
@@ -362,7 +394,7 @@ pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
 fn row_of(s: &labdesk_core::OrderSummary) -> OrderRow {
     let due = s.total_paise - s.paid_paise;
     OrderRow { id: s.id as i32, code: s.patient_code.as_str().into(), name: s.patient_name.as_str().into(), age_gender: s.age_gender.as_str().into(),
-        tests: s.test_names.join(", ").into(), status: s.status.as_str().into(), total: fmt::rupees(s.total_paise).into(),
+        tests: s.test_names.join(", ").into(), status: if s.review.is_empty() { s.status.as_str().into() } else { labdesk_core::review::label(&s.review).into() }, total: fmt::rupees(s.total_paise).into(),
         due: if due > 0 { fmt::rupees(due) } else { "—".into() }.into(), when: fmt::when(&s.created_at).into() }
 }
 
@@ -523,11 +555,40 @@ impl Ctl {
         match result {
             Ok(all) => {
                 let st = self.st.borrow();
-                st.tests.set_vec(all.iter().filter(|t| !t.disabled && (q.is_empty() || t.name.to_lowercase().contains(&q) || t.code.to_lowercase().contains(&q))).take(400)
-                    .map(|t| TestRow { id: t.id as i32, code: t.code.as_str().into(), name: t.name.as_str().into(), dept: t.department.as_str().into(), price: fmt::rupees(t.price_paise).into(), selected: st.selected.contains(&t.id) }).collect::<Vec<_>>());
+                let active: Vec<&TestDef> = all.iter().filter(|t| !t.disabled).collect();
+                // department chips: All + each department that has tests
+                let mut depts: Vec<String> = active.iter().map(|t| t.department.trim().to_string()).filter(|d| !d.is_empty()).collect();
+                depts.sort_by_key(|d| d.to_lowercase()); depts.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+                let mut chips: Vec<SharedString> = vec!["All".into()];
+                chips.extend(depts.iter().map(|d| SharedString::from(d.as_str())));
+                st.dept_chips.set_vec(chips);
+                let dept = st.dept_sel.to_lowercase();
+                let mut shown: Vec<&TestDef> = active.iter().copied().filter(|t| (q.is_empty() || t.name.to_lowercase().contains(&q) || t.code.to_lowercase().contains(&q))
+                    && (dept.is_empty() || t.department.trim().to_lowercase() == dept)).collect();
+                // chosen tests first, in the order of the list
+                shown.sort_by_key(|t| !st.selected.contains(&t.id));
+                st.tests.set_vec(shown.iter().take(400)
+                    .map(|t| TestRow { id: t.id as i32, code: t.code.as_str().into(), name: t.name.as_str().into(), dept: t.department.as_str().into(), price: if t.price_paise == 0 { "no price".into() } else { fmt::rupees(t.price_paise).into() }, selected: st.selected.contains(&t.id) }).collect::<Vec<_>>());
+                st.bill_items.set_vec(all.iter().filter(|t| st.selected.contains(&t.id))
+                    .map(|t| BillItem { name: t.name.as_str().into(), price: if t.price_paise == 0 { "no price".into() } else { fmt::rupees(t.price_paise).into() }, zero: t.price_paise == 0 }).collect::<Vec<_>>());
+                self.ui().set_dept_sel(if st.dept_sel.is_empty() { "All".into() } else { st.dept_sel.as_str().into() });
             }
             Err(e) => self.fail(e),
         }
+    }
+    fn pick_dept(&self, d: &str) {
+        self.st.borrow_mut().dept_sel = if d == "All" { String::new() } else { d.to_string() };
+        self.refresh_tests();
+    }
+    fn clear_form(&self) {
+        let ui = self.ui();
+        for s in [AppWindow::set_f_first as fn(&AppWindow, SharedString), AppWindow::set_f_last, AppWindow::set_f_age, AppWindow::set_f_phone, AppWindow::set_f_address, AppWindow::set_f_discount, AppWindow::set_f_paid, AppWindow::set_test_query, AppWindow::set_f_email, AppWindow::set_f_doctor] { s(&ui, "".into()); }
+        ui.set_f_ref(0);
+        for s in [AppWindow::set_err_first as fn(&AppWindow, SharedString), AppWindow::set_err_age, AppWindow::set_err_address, AppWindow::set_err_email, AppWindow::set_err_doctor, AppWindow::set_err_tests] { s(&ui, "".into()); }
+        self.clear_link();
+        self.doctor_edited("");
+        { let mut st = self.st.borrow_mut(); st.selected.clear(); st.dept_sel.clear(); }
+        self.refresh_tests(); self.refresh_bill();
     }
     fn toggle_test(&self, id: i64) {
         { let mut st = self.st.borrow_mut(); if !st.selected.remove(&id) { st.selected.insert(id); } }
@@ -552,7 +613,8 @@ impl Ctl {
     }
 
     /// Check the form first and put each problem right beside the field it belongs to.
-    fn register(&self) {
+    fn register(&self) { self.register_with(None); }
+    fn register_with(&self, force: Option<i32>) {
         let ui = self.ui();
         let mut bad = false;
         let mut flag = |cond: bool, set: &dyn Fn(&str), msg: &str| { if cond { set(msg); bad = true; } else { set(""); } };
@@ -605,8 +667,24 @@ impl Ctl {
                 self.doctor_edited("");
                 self.st.borrow_mut().selected.clear();
                 self.refresh_tests(); self.refresh_bill(); self.refresh_orders();
-                self.toast(&format!("{} is registered. Patient ID {}. You can enter the results now.", o.patient.first_name, o.patient.patient_code), false);
-                self.show_order(o);
+                let action = force.unwrap_or_else(|| ui.get_after_save());
+                match action {
+                    3 => { self.st.borrow_mut().order = None; self.toast(&format!("{} is saved. Patient ID {}. The results can be entered from Reports.", o.patient.first_name, o.patient.patient_code), false); }
+                    2 => { self.toast(&format!("{} is registered. Patient ID {}. You can enter the results now.", o.patient.first_name, o.patient.patient_code), false); self.show_order(o); }
+                    1 => { self.st.borrow_mut().order = Some(o); self.make_bill_with(true); self.st.borrow_mut().order = None; }
+                    _ => {
+                        let lab = self.st.borrow().store.profile().map(|p| p.name).unwrap_or_default();
+                        ui.set_bp_lab(lab.into());
+                        ui.set_bp_patient(format!("{} {}", o.patient.first_name, o.patient.last_name).trim().to_string().into());
+                        ui.set_bp_meta(format!("Patient ID {}  ·  {} {}  ·  {}", o.patient.patient_code, o.patient.age, match o.patient.age_type.as_str() { "Month" => "months", "Day" => "days", _ => "years" }, o.patient.gender).into());
+                        ui.set_bp_items(ModelRc::from(std::rc::Rc::new(VecModel::from(o.tests.iter().map(|t| BillItem { name: t.name.as_str().into(), price: fmt::rupees(t.price_paise).into(), zero: false }).collect::<Vec<_>>()))));
+                        let paid: i64 = o.payments.iter().map(|p| p.amount_paise).sum();
+                        ui.set_bp_sub(fmt::rupees(o.subtotal_paise).into()); ui.set_bp_disc(fmt::rupees(o.discount_paise).into());
+                        ui.set_bp_total(fmt::rupees(o.total_paise).into()); ui.set_bp_paid(fmt::rupees(paid).into()); ui.set_bp_due(fmt::rupees((o.total_paise - paid).max(0)).into());
+                        self.st.borrow_mut().order = Some(o);
+                        ui.set_bp_shown(true);
+                    }
+                }
             }
             Err(Error::Rule(m)) if m.to_lowercase().contains("payment") => { self.toast(&m, true); }
             Err(e) => self.fail(e),
@@ -769,7 +847,11 @@ impl Ctl {
         let can_enter = matches!(role, Role::Admin | Role::Technician | Role::Pathologist);
         let can_approve = matches!(role, Role::Admin | Role::Pathologist);
         ui.set_r_can_save(can_enter && any_open && !delivered);
-        ui.set_r_can_approve(can_approve && any_open && !delivered);
+        let review = st.store.review(o.id).ok().flatten();
+        ui.set_r_can_approve(can_approve && any_open && !delivered && review.is_none());
+        ui.set_r_can_review(can_approve && any_open && !delivered);
+        ui.set_r_review(match review.as_ref().map(|r| r.state.as_str()) { Some("Hold") => 1, Some(_) => 2, None => 0 });
+        ui.set_r_review_note(review.as_ref().map(|r| format!("{}  ·  by {}, {}", r.note, r.by_name, fmt::when(&r.at))).unwrap_or_default().as_str().into());
         ui.set_r_can_correct(can_approve && any_approved && !delivered);
         ui.set_r_can_deliver(matches!(role, Role::Admin | Role::Reception) && o.status == "Completed");
         ui.set_r_can_print(any_approved);
@@ -1151,6 +1233,7 @@ impl Ctl {
         ui.set_s_top(mm(p.top_mm).into()); ui.set_s_bottom(mm(p.bottom_mm).into()); ui.set_s_left(mm(p.left_mm).into()); ui.set_s_right(mm(p.right_mm).into());
         ui.set_has_letterhead(lh.is_some()); ui.set_has_signature(sig.is_some());
         ui.set_has_recovery(st.store.has_recovery_code().unwrap_or(false));
+        drop(st); self.refresh_totp(); let _st = self.st.borrow();
         if let Some(i) = lh.as_deref().and_then(|b| thumbnail(b, 330, 470)) { ui.set_letterhead_img(i); }
         if let Some(i) = sig.as_deref().and_then(|b| thumbnail(b, 330, 120)) { ui.set_signature_img(i); }
         ui.set_test_count_text(if n == 0 { "No tests yet".to_string() } else { format!("{n} tests in your list") }.into());
@@ -1280,7 +1363,10 @@ impl Ctl {
         if u.trim().is_empty() || p.is_empty() { ui.set_err_login("Please type your username and password".into()); return; }
         let result = self.st.borrow_mut().store.authenticate(&u, &p);
         match result {
-            Ok(user) => { self.remember(user.id, ui.get_l_keep()); self.enter(user); }
+            Ok(user) => {
+                if self.st.borrow().store.totp_enabled(user.id).unwrap_or(false) { return self.login_need_code(user, ui.get_l_keep()); }
+                self.remember(user.id, ui.get_l_keep()); self.enter(user);
+            }
             Err(Error::Locked(n)) => { ui.set_l_pass("".into()); self.start_lock_countdown(n); }
             Err(e) => {
                 ui.set_l_pass("".into());
@@ -1469,6 +1555,7 @@ impl Ctl {
         let other_admins = list.iter().any(|o| o.id != id && o.role == Role::Admin && o.active);
         ui.set_ue_lock_demote(u.role == Role::Admin && u.active && !other_admins);
         ui.set_ue_target_admin(u.role == Role::Admin);
+        ui.set_ue_totp(self.st.borrow().store.totp_enabled(id).unwrap_or(false));
         ui.set_ue_can_remove(id != self.my_id() && !(u.role == Role::Admin && u.active && !other_admins));
         self.refresh_users();
     }
@@ -1531,6 +1618,7 @@ impl Ctl {
         let Some(what) = self.st.borrow().pending else { return self.confirm_close() };
         let extra = ui.get_confirm_extra().to_string();
         if matches!(what, Pending::DeleteOrder(_)) && extra.trim().chars().count() < 3 { ui.set_err_confirm_extra("Please write a short reason, for example: entered twice".into()); return; }
+        if matches!(what, Pending::Hold(_) | Pending::Reject(_)) && extra.trim().chars().count() < 3 { ui.set_err_confirm_extra("Please write a short reason, for example: waiting for a repeat sample".into()); return; }
         if ui.get_confirm_extra_secret() && extra.is_empty() { ui.set_err_confirm_extra("Please type the backup password".into()); return; }
         if ui.get_confirm_needs_password() {
             let pw = ui.get_confirm_pass().to_string();
@@ -1549,6 +1637,10 @@ impl Ctl {
             Pending::SendEmail(id) => self.do_send_email(id),
             Pending::Restore => self.do_restore(false, &extra),
             Pending::RestoreFirstRun => self.do_restore(true, &extra),
+            Pending::DefaultTests => self.load_samples(),
+            Pending::Hold(id) => self.review_apply(id, "Hold", extra.trim()),
+            Pending::Reject(id) => self.review_apply(id, "Rejected", extra.trim()),
+            Pending::ResetTotp(id) => self.totp_reset_for(id),
         }
     }
     fn ue_delete(&self, id: i64) {
@@ -1686,7 +1778,7 @@ impl Ctl {
         ui.set_fp_field(if matches!(p.field.as_str(), "Numeric" | "Text" | "Dropdown" | "Multiple ranges") { p.field.as_str() } else { "Numeric" }.into());
         ui.set_fp_unit(p.unit.as_str().into()); ui.set_fp_from(num_text(p.low)); ui.set_fp_to(num_text(p.high));
         ui.set_fp_crit(p.critical_low.is_some() || p.critical_high.is_some()); ui.set_fp_clow(num_text(p.critical_low)); ui.set_fp_chigh(num_text(p.critical_high));
-        ui.set_fp_rtext(p.range_text.as_str().into()); ui.set_fp_formula(p.formula.as_str().into()); ui.set_fp_options(p.options.join(", ").into());
+        ui.set_fp_rtext(p.range_text.as_str().into()); ui.set_fp_formula(p.formula.as_str().into()); ui.set_fp_options(p.choices_text().into());
         ui.set_fp_required(p.required); ui.set_fp_hidden(p.hidden); ui.set_fp_omit(p.omit_dlc); ui.set_fp_quick(p.quick); ui.set_err_fp_name("".into());
         let n = p.ranges.len() + p.gender_ranges.len();
         ui.set_fp_range_count(if n == 0 { String::new() } else { format!("{n} age / gender range(s) set. Press VIEW AGE RANGES to see or change them.") }.into());
@@ -1714,7 +1806,8 @@ impl Ctl {
             if numeric && lo.zip(hi).is_some_and(|(l, h)| l > h) { return self.toast("The range starts above where it ends. Please swap the two numbers.", true); }
             p.field = field.clone();
             p.method = ui.get_fp_method().trim().to_string(); p.code = ui.get_fp_code().trim().to_string(); p.unit = ui.get_fp_unit().trim().to_string();
-            p.options = if field == "Dropdown" { ui.get_fp_options().split(',').map(|o| o.trim().to_string()).filter(|o| !o.is_empty()).collect() } else { vec![] };
+            let (opts, hl) = if field == "Dropdown" { labdesk_core::model::parse_choices(&ui.get_fp_options()) } else { (vec![], vec![]) };
+            p.options = opts; p.flagged = hl;
             if field == "Dropdown" && p.options.is_empty() { return self.toast("Type the choices for this dropdown, separated by commas, for example: Pale yellow, Yellow, Amber", true); }
             if numeric {
                 p.low = lo; p.high = hi;
@@ -1927,6 +2020,8 @@ impl Ctl {
                 _ => ("Pre-collection guidelines for the patient", st.te_cfg.pre_collection.clone()),
             }
         };
+        let can_ai = kind == 1 && ui.get_ai_interp_ready();
+        ui.set_ci_can_ai(can_ai); ui.set_ci_ai_busy(false);
         ui.set_ci_title(title.into()); ui.set_ci_text(text.into()); ui.set_ci_shown(true);
     }
     fn ci_save(&self) {
@@ -2036,7 +2131,7 @@ impl Ctl {
     /// Remember the bill header and paper choices for the whole lab.
     fn bill_prefs_save(&self) {
         let ui = self.ui();
-        let prefs = labdesk_core::BillPrefs { header: ui.get_bill_header(), paper: match ui.get_bill_paper() { 1 => "roll80", 2 => "roll58", _ => "a4" }.into() };
+        let prefs = labdesk_core::BillPrefs { header: ui.get_bill_header(), paper: match ui.get_bill_paper() { 1 => "roll80", 2 => "roll58", _ => "a4" }.into(), after_save: ["bill", "print", "results", "stay"][ui.get_after_save().clamp(0, 3) as usize].into() };
         let actor = self.actor();
         if let Err(e) = self.st.borrow_mut().store.set_bill_prefs(&actor, &prefs) { self.fail(e); }
     }
@@ -2045,6 +2140,7 @@ impl Ctl {
         let ui = self.ui();
         ui.set_bill_header(prefs.header);
         ui.set_bill_paper(match prefs.paper.as_str() { "roll80" => 1, "roll58" => 2, _ => 0 });
+        ui.set_after_save(match prefs.after_save.as_str() { "print" => 1, "results" => 2, "stay" => 3, _ => 0 });
     }
 
     /// Names of doctors typed before, as small buttons under the doctor's name box.

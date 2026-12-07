@@ -8,8 +8,8 @@ import { Theme } from "theme.slint";
 export component Tick inherits Path {
     in property <color> tone: white;
     viewbox-width: 16; viewbox-height: 16;
-    commands: "M 2.5 8.5 L 6.5 12.5 L 13.5 3.5";
-    stroke: root.tone; stroke-width: 2.4px; stroke-line-cap: round; stroke-line-join: round;
+    commands: "M 3 8.6 L 6.6 12 L 13 4.4";
+    stroke: root.tone; stroke-width: 2.2px; stroke-line-cap: round; stroke-line-join: round;
 }
 export component Cross inherits Path {
     in property <color> tone: Theme.muted;
@@ -142,7 +142,7 @@ export component Seg inherits VerticalLayout {
 
 export component StatusChip inherits Rectangle {
     in property <string> status;
-    property <color> tone: status == "Completed" ? Theme.green : status == "Delivered" ? Theme.blue : status == "Partial" ? Theme.amber : Theme.muted;
+    property <color> tone: status == "Completed" ? Theme.green : status == "Delivered" ? Theme.blue : (status == "Partial" || status == "On hold") ? Theme.amber : status == "Rejected" ? Theme.error : Theme.muted;
     property <string> shown: status == "Completed" ? "READY" : status == "Pending" ? "WAITING" : status.to-uppercase();
     border-width: 1px; border-color: tone;
     height: 20px; width: label.preferred-width + 16px;
@@ -153,12 +153,12 @@ export component FlagChip inherits Rectangle {
     in property <string> flag;
     width: 54px; height: 20px;
     if root.flag != "": Rectangle {
-        background: root.flag == "Critical" ? Theme.red : root.flag == "H" ? Theme.amber : Theme.blue;
+        background: root.flag == "Critical" ? Theme.red : root.flag == "H" ? Theme.amber : root.flag == "A" ? #facc15 : Theme.blue;
         in-out property <float> t: 0;
         opacity: self.t;
         animate t { duration: 220ms; easing: ease-out; }
         init => { self.t = 1; }
-        Text { text: root.flag == "Critical" ? "CRIT" : root.flag == "H" ? "HIGH" : "LOW"; color: white; font-family: Theme.mono; font-size: 10px; font-weight: 700; letter-spacing: 1px; horizontal-alignment: center; vertical-alignment: center; }
+        Text { text: root.flag == "Critical" ? "CRIT" : root.flag == "H" ? "HIGH" : root.flag == "A" ? "ABN" : "LOW"; color: root.flag == "A" ? #422006 : white; font-family: Theme.mono; font-size: 10px; font-weight: 700; letter-spacing: 1px; horizontal-alignment: center; vertical-alignment: center; }
     }
 }
 
@@ -204,10 +204,10 @@ export component Toast inherits Rectangle {
         height: row.preferred-height;
         border-radius: min(self.height / 2, 26px);
         // glassy: a see-through white that is brighter at the top, with a thin bright rim
-        background: root.bad ? @linear-gradient(180deg, #fff3f1ee 0%, #ffe3e0b0 100%) : @linear-gradient(180deg, #f1fffcee 0%, #d9f6f1b0 100%);
+        background: root.bad ? #ffeceae6 : #e9fbf8e6;
         border-width: 1px; border-color: root.bad ? #ba1a1acc : #ffffffdd;
-        drop-shadow-blur: 24px; drop-shadow-color: #1b1c1a38; drop-shadow-offset-y: 8px;
-        Rectangle { x: 12px; y: 2px; width: parent.width - 24px; height: parent.height * 0.45; border-radius: 12px; background: @linear-gradient(180deg, #ffffffc0 0%, #ffffff00 100%); }
+        clip: true;
+        Rectangle { x: parent.height / 2; y: 1px; width: parent.width - parent.height; height: 1px; border-radius: 1px; background: #ffffffe0; }
         row := HorizontalLayout {
             padding-left: 18px; padding-right: 18px; padding-top: 11px; padding-bottom: 11px; spacing: 12px;
             Rectangle {
@@ -306,11 +306,11 @@ export component Check inherits Rectangle {
         spacing: 8px; alignment: start;
         VerticalLayout { alignment: center;
             Rectangle {
-                width: 18px; height: 18px;
+                width: 18px; height: 18px; border-radius: 4px;
                 border-width: 1.5px; border-color: root.checked ? Theme.ink : (ta.has-hover ? Theme.ink : #8d897f);
                 background: root.checked ? Theme.ink : white;
                 animate background { duration: Theme.quick; }
-                if root.checked: Tick { x: 2px; y: 2px; width: 14px; height: 14px; }
+                if root.checked: Tick { x: 1px; y: 1px; width: 14px; height: 14px; }
             }
         }
         if root.text != "": Text { text: root.text; font-size: 13px; color: root.enabled ? Theme.ink : Theme.muted; vertical-alignment: center; }

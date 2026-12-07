@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 const SCHEMA: &str = include_str!("schema.sql");
-pub(crate) const SCHEMA_VERSION: i64 = 5;
+pub(crate) const SCHEMA_VERSION: i64 = 6;
 const METHODS: [&str; 4] = ["Cash", "UPI", "Card", "Bank"];
 
 pub struct Store { pub(crate) conn: Connection, pub(crate) lock_secs: i64 }
@@ -137,6 +137,23 @@ pub(crate) fn migrate(conn: &Connection) -> Result<()> {
             CREATE INDEX IF NOT EXISTS report_photos_order ON report_photos(order_id);
             COMMIT;")?;
     }
+    if v < 6 {
+        // v6: reports put on hold or rejected, and the optional authenticator-app sign-in.
+        conn.execute_batch("BEGIN;
+            CREATE TABLE IF NOT EXISTS order_review(
+              order_id INTEGER PRIMARY KEY REFERENCES orders(id),
+              state TEXT NOT NULL,
+              note TEXT NOT NULL,
+              by_name TEXT NOT NULL,
+              at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS user_totp(
+              user_id INTEGER PRIMARY KEY REFERENCES users(id),
+              secret TEXT NOT NULL,
+              enabled INTEGER NOT NULL DEFAULT 0,
+              backup TEXT NOT NULL DEFAULT '',
+              last_step INTEGER NOT NULL DEFAULT 0);
+            COMMIT;")?;
+    }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(())
 }
@@ -217,6 +234,8 @@ impl Store {
         for p in cfg.parameters.iter_mut().filter(|p| p.field == "Dropdown") {
             let mut seen = std::collections::HashSet::new();
             p.options = p.options.iter().map(|o| s(o, 200)).filter(|o| !o.is_empty() && seen.insert(o.to_lowercase())).collect();
+            let keep = p.options.clone();
+            p.flagged.retain(|f| keep.iter().any(|o| o.eq_ignore_ascii_case(f)));
             check(!p.options.is_empty(), format!("The choice list of \"{}\" is empty. Type the choices separated by commas, for example: Pale yellow, Yellow, Amber", p.name))?;
         }
         let clash: Option<i64> = self.conn.query_row("SELECT id FROM tests WHERE code=? AND id<>?", params![code, t.id], |r| r.get(0)).optional()?;
@@ -475,6 +494,7 @@ impl Store {
         let o = load_order(&tx, order_id)?;
         check(o.version == version, "Report changed. Reload before approval.")?;
         check(!order_fully_approved(&tx, order_id)?, "Report already approved")?;
+        check(crate::review::state_of(&tx, order_id)?.is_none(), "This report is on hold or was rejected. Release it first (RELEASE), then approve.")?;
         let ids: Vec<i64> = match test_ids { Some(x) => x.to_vec(), None => o.tests.iter().filter(|t| !t.is_approved()).map(|t| t.id).collect() };
         check(!ids.is_empty() && ids.iter().all(|i| o.tests.iter().any(|t| t.id == *i)), "Choose valid tests to approve")?;
         for t in o.tests.iter().filter(|t| ids.contains(&t.id)) {
@@ -648,7 +668,8 @@ impl Store {
     }
     pub fn set_bill_prefs(&mut self, actor: &Actor, prefs: &BillPrefs) -> Result<()> {
         allow(actor, &[Role::Admin, Role::Reception])?;
-        let clean = BillPrefs { header: prefs.header, paper: match prefs.paper.as_str() { "roll80" | "roll58" => prefs.paper.clone(), _ => "a4".into() } };
+        let clean = BillPrefs { header: prefs.header, paper: match prefs.paper.as_str() { "roll80" | "roll58" => prefs.paper.clone(), _ => "a4".into() },
+            after_save: match prefs.after_save.as_str() { "print" | "results" | "stay" => prefs.after_save.clone(), _ => "bill".into() } };
         self.conn.execute("INSERT INTO settings(key,value) VALUES('bill_prefs',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [serde_json::to_string(&clean)?])?;
         Ok(())
     }
@@ -690,19 +711,20 @@ impl Store {
         let like = format!("%{}%", s(query, 100));
         let mut st = self.conn.prepare("SELECT o.id,o.created_at,o.status,o.total_paise,
             COALESCE((SELECT SUM(amount_paise) FROM payments WHERE order_id=o.id),0),
-            p.patient_code,p.designation,p.first_name,p.last_name,p.age,p.age_type,p.gender
+            p.patient_code,p.designation,p.first_name,p.last_name,p.age,p.age_type,p.gender,
+            COALESCE((SELECT state FROM order_review rv WHERE rv.order_id=o.id),'')
             FROM orders o JOIN patients p ON p.id=o.patient_id
             WHERE o.deleted_at IS NULL AND (?1='%%' OR p.first_name LIKE ?1 OR p.last_name LIKE ?1 OR p.patient_code LIKE ?1 OR p.phone LIKE ?1)
             ORDER BY o.id DESC LIMIT ?2")?;
         let rows = st.query_map(params![like, limit as i64], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?,
-            r.get::<_, String>(5)?, r.get::<_, String>(6)?, r.get::<_, String>(7)?, r.get::<_, String>(8)?, r.get::<_, f64>(9)?, r.get::<_, String>(10)?, r.get::<_, String>(11)?)))?;
+            r.get::<_, String>(5)?, r.get::<_, String>(6)?, r.get::<_, String>(7)?, r.get::<_, String>(8)?, r.get::<_, f64>(9)?, r.get::<_, String>(10)?, r.get::<_, String>(11)?, r.get::<_, String>(12)?)))?;
         let mut out = Vec::new();
         for r in rows {
-            let (id, created_at, status, total_paise, paid_paise, patient_code, des, first, last, age, age_type, gender) = r?;
+            let (id, created_at, status, total_paise, paid_paise, patient_code, des, first, last, age, age_type, gender, review) = r?;
             let mut names = self.conn.prepare("SELECT snapshot FROM order_tests WHERE order_id=? ORDER BY id")?;
             let test_names = names.query_map([id], |r| r.get::<_, String>(0))?
                 .map(|x| Ok(serde_json::from_str::<Value>(&x?)?["name"].as_str().unwrap_or("").to_string())).collect::<Result<Vec<_>>>()?;
-            out.push(OrderSummary { id, created_at, status, total_paise, paid_paise, patient_code,
+            out.push(OrderSummary { id, created_at, status, total_paise, paid_paise, patient_code, review,
                 patient_name: format!("{des} {first} {last}").trim().to_string(),
                 age_gender: format!("{} {} / {gender}", age, age_type.chars().next().map(|c| c.to_ascii_lowercase()).unwrap_or('y')), test_names });
         }
@@ -773,8 +795,13 @@ pub struct BillPrefs {
     pub header: bool,
     /// "a4", "roll80" (80 mm roll) or "roll58" (58 mm roll).
     pub paper: String,
+    /// What the main button on the New Patient screen does after it saves: "bill" (show the bill, then enter results),
+    /// "print" (print the bill at once), "results" (go straight to entering results) or "stay" (just save, ready for the next patient).
+    #[serde(default = "default_after_save")]
+    pub after_save: String,
 }
-impl Default for BillPrefs { fn default() -> Self { Self { header: false, paper: "a4".into() } } }
+fn default_after_save() -> String { "bill".into() }
+impl Default for BillPrefs { fn default() -> Self { Self { header: false, paper: "a4".into(), after_save: default_after_save() } } }
 impl BillPrefs {
     pub fn roll_mm(&self) -> Option<f32> { match self.paper.as_str() { "roll80" => Some(80.0), "roll58" => Some(58.0), _ => None } }
 }

@@ -36,6 +36,8 @@ pub struct Parameter {
     #[serde(default)] pub high_exclusive: bool,
     #[serde(default)] pub formula: String,
     #[serde(default)] pub options: Vec<String>,
+    /// Choices (a subset of `options`) that are printed with a yellow highlighter, e.g. "Granular casts" or "+++".
+    #[serde(default)] pub flagged: Vec<String>,
     #[serde(default)] pub required: bool,
     #[serde(default)] pub hidden: bool,
     /// Leave this line out of the differential (DLC) total.
@@ -50,7 +52,28 @@ pub struct Parameter {
 }
 fn numeric() -> String { "Numeric".into() }
 
+/// Split the choices typed in the editor: "NOT SEEN, +, ++ {H}, +++ {H}". A choice ending in {H} is highlighted yellow.
+pub fn parse_choices(text: &str) -> (Vec<String>, Vec<String>) {
+    let (mut all, mut hl) = (Vec::new(), Vec::new());
+    for part in text.split(',') {
+        let t = part.trim();
+        let (name, flag) = match t.strip_suffix("}").and_then(|x| x.rfind('{').map(|i| (x[..i].trim_end(), x[i + 1..].trim()))) {
+            Some((n, m)) if m.eq_ignore_ascii_case("H") || m.eq_ignore_ascii_case("H-Y") => (n, true),
+            _ => (t, false),
+        };
+        if name.is_empty() { continue; }
+        all.push(name.to_string());
+        if flag { hl.push(name.to_string()); }
+    }
+    (all, hl)
+}
+
 impl Parameter {
+    /// The choices as shown in the editor, with {H} after the highlighted ones.
+    pub fn choices_text(&self) -> String {
+        self.options.iter().map(|o| if self.flagged.iter().any(|f| f.eq_ignore_ascii_case(o)) { format!("{o} {{H}}") } else { o.clone() }).collect::<Vec<_>>().join(", ")
+    }
+    pub fn is_flagged_choice(&self, v: &str) -> bool { self.field == "Dropdown" && self.flagged.iter().any(|f| f.eq_ignore_ascii_case(v.trim())) }
     /// Fields that hold a typed-in result (everything except section titles / rich text).
     pub fn is_result_field(&self) -> bool { !matches!(self.field.as_str(), "Title" | "Rich Text") }
     pub fn is_numeric(&self) -> bool { matches!(self.field.as_str(), "Numeric" | "Multiple ranges") }
@@ -180,6 +203,8 @@ impl Order {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OrderSummary {
     pub id: i64,
+    /// "" normally, or "Hold" / "Rejected" when the doctor has put the report on hold or rejected it.
+    #[serde(default)] pub review: String,
     pub created_at: String,
     pub status: String,
     pub total_paise: i64,

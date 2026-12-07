@@ -14,6 +14,8 @@ pub mod model;
 pub mod patients;
 pub mod home;
 pub mod photos;
+pub mod review;
+pub mod totp;
 pub mod report;
 pub mod store;
 pub mod summary;

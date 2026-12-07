@@ -2439,7 +2439,7 @@ dependencies = [
 
 [[package]]
 name = "labdesk-core"
-version = "1.0.0"
+version = "1.1.0-beta.2"
 dependencies = [
  "chacha20poly1305",
  "chrono",
@@ -2458,7 +2458,7 @@ dependencies = [
 
 [[package]]
 name = "labdesk-desktop"
-version = "1.0.0"
+version = "1.1.0-beta.2"
 dependencies = [
  "chrono",
  "getrandom 0.3.4",

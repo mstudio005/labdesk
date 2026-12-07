@@ -150,3 +150,46 @@ fn test_preview_and_new_test_fields_round_trip() {
     assert!(o.tests[0].results.iter().any(|r| r.parameter_id == "c" && !r.value.is_empty()), "the formula line is filled in the preview");
     assert_eq!(labdesk_core::report::strip_html("<table><tr><th>A&nbsp;</th><th>B</th></tr><tr><td>1</td><td>2 &amp; 3</td></tr></table>"), "A | B\n1 | 2 & 3");
 }
+
+fn big_test(id: i64, name: &str, rows: usize, flagged: bool) -> OrderTest {
+    let params: Vec<Parameter> = (0..rows).map(|i| Parameter { id: format!("p{i}"), name: format!("{name} line {i}"), field: "Dropdown".into(), options: vec!["Nil".into(), "++ ".trim().into(), "+++".into()], flagged: if flagged { vec!["+++".into()] } else { vec![] }, ..Default::default() }).collect();
+    let results = (0..rows).map(|i| ResultRow { parameter_id: format!("p{i}"), value: if i % 3 == 0 { "+++".into() } else { "Nil".into() }, flag: String::new(), range_text: None, comment: String::new(), manual: false }).collect();
+    OrderTest { id, test_id: id, name: name.into(), department: "BIOCHEMISTRY".into(), sample: String::new(), status: "Completed".into(), config: TestConfig { parameters: params, ..Default::default() }, results, approved_at: Some("2026-10-13T09:30:00.000Z".into()), approved_by_name: Some("Dr X".into()), price_paise: 0, discount_paise: 0, machine: None }
+}
+
+#[test]
+fn a_test_that_would_be_cut_in_half_starts_on_the_next_page() {
+    let mut o = sample_order();
+    o.tests = vec![big_test(1, "Liver", 26, false), big_test(2, "Urine", 20, true)];
+    let r = render(&ReportInput { order: &o, profile: &profile(), letterhead: None, signature: None, use_letterhead: true }).unwrap();
+    if let Ok(p) = std::env::var("LABDESK_TEST_PDF") { std::fs::write(p, &r.pdf).unwrap(); }
+    assert_eq!(r.pages, 2, "each of the two long tests gets its own page");
+}
+
+#[test]
+fn highlighted_choices_are_marked_and_typed_with_h() {
+    let (all, hl) = labdesk_core::model::parse_choices("NOT SEEN, +, ++ {H}, +++ {h-y}, ");
+    assert_eq!(all, vec!["NOT SEEN", "+", "++", "+++"]);
+    assert_eq!(hl, vec!["++", "+++"]);
+    let p = Parameter { field: "Dropdown".into(), options: all, flagged: hl, ..Default::default() };
+    assert_eq!(p.choices_text(), "NOT SEEN, +, ++ {H}, +++ {H}");
+    let pat = sample_order().patient;
+    assert_eq!(labdesk_core::calc::flag_for(&p, "++", &pat), "A");
+    assert_eq!(labdesk_core::calc::flag_for(&p, "+", &pat), "");
+}
+
+#[test]
+fn bill_prefs_remember_the_main_button_and_old_data_still_loads() {
+    let mut s = Store::open_in_memory().unwrap();
+    assert_eq!(s.bill_prefs().unwrap().after_save, "bill");
+    let mut p = s.bill_prefs().unwrap();
+    p.after_save = "print".into();
+    s.set_bill_prefs(&admin(), &p).unwrap();
+    assert_eq!(s.bill_prefs().unwrap().after_save, "print");
+    p.after_save = "nonsense".into();
+    s.set_bill_prefs(&admin(), &p).unwrap();
+    assert_eq!(s.bill_prefs().unwrap().after_save, "bill");
+    // a value saved by an older LabDesk has no after_save at all
+    let old: labdesk_core::BillPrefs = serde_json::from_str(r#"{"header":true,"paper":"a4"}"#).unwrap();
+    assert_eq!(old.after_save, "bill");
+}

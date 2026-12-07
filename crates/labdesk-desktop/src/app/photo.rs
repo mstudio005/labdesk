@@ -23,7 +23,7 @@ fn slint_image(jpeg: &[u8], max: u32) -> Option<(slint::Image, f32)> {
     Some((slint::Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(rgba.as_raw(), rw, rh)), w as f32 / h.max(1) as f32))
 }
 
-fn qr_image(text: &str) -> Option<slint::Image> {
+pub(super) fn qr_image(text: &str) -> Option<slint::Image> {
     let (n, dark) = labdesk_core::photos::qr_modules(text)?;
     let (scale, margin) = (6usize, 3usize);
     let side = (n + 2 * margin) * scale;
@@ -47,6 +47,7 @@ impl Ctl {
         let role = st.user.as_ref().map(|u| u.role);
         let ready = s.enabled && s.read_patient && !s.model.is_empty() && role.is_some();
         ui.set_ai_patient_ready(ready);
+        ui.set_ai_interp_ready(s.enabled && s.interpretation && !s.model.is_empty() && role == Some(Role::Admin));
     }
 
     pub(super) fn photo_open(&self, kind: i32) {
@@ -198,6 +199,27 @@ impl Ctl {
     }
 
     // ----- reading with the AI -----
+    /// Ask the AI for the interpretation text of the test that is open in the test editor (test and line names only).
+    pub(super) fn ci_ai(&self) {
+        let ui = self.ui();
+        if self.ai_rx.borrow().is_some() { return; }
+        let s = self.st.borrow().store.ai_settings().unwrap_or_default();
+        if !s.enabled || !s.interpretation { return self.toast("AI is off in Settings > Photo & AI.", true); }
+        let name = ui.get_te_name().to_string();
+        if name.trim().is_empty() { return self.toast("Type the test name first.", true); }
+        let lines: Vec<String> = self.st.borrow().tp.iter().filter(|p| p.is_result_field()).map(|p| p.name.clone()).take(40).collect();
+        let prompt = ai::prompt_for_interpretation(&name, &lines);
+        let key = ai_client::load_key(&self.opts.data_dir);
+        let req = match ai::build_request(&s, &key, &prompt, None) { Ok(r) => r, Err(e) => return self.fail(e) };
+        let (data, plain_ok, provider, mode) = (self.opts.data_dir.clone(), s.provider == "openai_compat", s.provider.clone(), s.mode.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || { let result = ai_client::send(&data, &req, plain_ok); let _ = tx.send(AiDone { kind: 2, provider, mode, result, lines: vec![] }); });
+        *self.ai_rx.borrow_mut() = Some(rx);
+        ui.set_ci_ai_busy(true);
+        let me = self.me.borrow().clone();
+        self.ai_timer.start(TimerMode::Repeated, Duration::from_millis(400), move || { if let Some(c) = me.upgrade() { c.ai_poll(); } });
+    }
+
     pub(super) fn photo_read(&self) {
         let ui = self.ui();
         if self.ai_rx.borrow().is_some() { return; }
@@ -211,7 +233,7 @@ impl Ctl {
         let prompt = if kind == 0 { ai::prompt_for_results(&lines) } else { ai::prompt_for_patient() };
         let prepared = match ai_client::prepare_jpeg(&jpeg, if privacy { &hides } else { &[] }, 1800) { Ok(p) => p, Err(e) => return self.toast(&e, true) };
         let key = ai_client::load_key(&self.opts.data_dir);
-        let req = match ai::build_request(&s, &key, &prompt, &prepared) { Ok(r) => r, Err(e) => return self.fail(e) };
+        let req = match ai::build_request(&s, &key, &prompt, Some(&prepared)) { Ok(r) => r, Err(e) => return self.fail(e) };
         let (data, plain_ok, provider, mode) = (self.opts.data_dir.clone(), s.provider == "openai_compat", s.provider.clone(), s.mode.clone());
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || { let result = ai_client::send(&data, &req, plain_ok); let _ = tx.send(AiDone { kind, provider, mode, result, lines }); });
@@ -227,6 +249,12 @@ impl Ctl {
         *self.ai_rx.borrow_mut() = None;
         let ui = self.ui();
         ui.set_ph_busy(false);
+        if done.kind == 2 {
+            ui.set_ci_ai_busy(false);
+            let text = match done.result.and_then(|b| ai::reply_text(&done.provider, &b).map_err(|e| e.to_string())) { Ok(t) => t, Err(e) => return self.toast(&e, true) };
+            if ui.get_ci_shown() { ui.set_ci_text(text.trim().into()); }
+            return self.toast("Written by AI. Read it, change what is wrong, then press KEEP THIS TEXT. A doctor must check it.", false);
+        }
         if !ui.get_ph_shown() { return; }
         let text = match done.result.and_then(|b| ai::reply_text(&done.provider, &b).map_err(|e| e.to_string())) { Ok(t) => t, Err(e) => return self.toast(&e, true) };
         if done.kind == 1 {
@@ -282,7 +310,7 @@ impl Ctl {
         ui.set_ai_provider(ai::PROVIDERS.iter().position(|p| p.0 == s.provider).unwrap_or(0) as i32);
         ui.set_ai_model(s.model.as_str().into()); ui.set_ai_url(s.url.as_str().into()); ui.set_ai_key("".into());
         ui.set_ai_key_saved(ai_client::has_key(&self.opts.data_dir));
-        ui.set_ai_mode((s.mode == "full") as i32); ui.set_ai_read_patient(s.read_patient as i32); ui.set_ai_delete(s.delete_photos as i32);
+        ui.set_ai_mode((s.mode == "full") as i32); ui.set_ai_read_patient(s.read_patient as i32); ui.set_ai_delete(s.delete_photos as i32); ui.set_ai_interp(s.interpretation as i32);
         ui.set_err_ai("".into());
         ui.set_beta_on(updater::beta_enabled(&self.opts.data_dir) as i32);
     }
@@ -295,6 +323,7 @@ impl Ctl {
             model: ui.get_ai_model().to_string(), url: ui.get_ai_url().to_string(),
             mode: if ui.get_ai_mode() == 1 { "full".into() } else { "privacy".into() },
             read_patient: ui.get_ai_read_patient() == 1, delete_photos: ui.get_ai_delete() == 1,
+            interpretation: ui.get_ai_interp() == 1,
         };
         let key = ui.get_ai_key().to_string();
         let have_key = ai_client::has_key(&self.opts.data_dir) || !key.trim().is_empty();

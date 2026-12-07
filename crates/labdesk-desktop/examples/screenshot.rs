@@ -222,6 +222,9 @@ fn main() {
     snap(&win, &out, "12-register.png", 800);
     ui.invoke_register();
     advance(1000);
+    snap(&win, &out, "12b-bill-popup.png", 600);
+    ui.invoke_bp_results();
+    advance(500);
     println!("page after register: {}", ui.get_page());
 
     // Results typed live
@@ -231,6 +234,12 @@ fn main() {
         if let Some(i) = find(name) { ui.invoke_value_edited(i, v.into()); } else { println!("row not found: {name}"); }
     }
     snap(&win, &out, "13-results.png", 800);
+    ui.invoke_review_hold();
+    snap(&win, &out, "13a-hold-ask.png", 500);
+    ui.set_confirm_extra("waiting for a repeat sample".into());
+    ui.invoke_confirm_yes_clicked();
+    snap(&win, &out, "13b-on-hold.png", 700);
+    ui.invoke_review_release();
     ui.invoke_save_draft();
     ui.invoke_approve();
     advance(500);
@@ -251,6 +260,21 @@ fn main() {
     snap(&win, &out, "16b-analytics.png", 900);
     ui.invoke_navigate(0);
     snap(&win, &out, "17-home.png", 1500);
+    ui.set_s_tab(7); ui.invoke_navigate(3);
+    snap(&win, &out, "40-about.png", 600);
+    ui.set_s_tab(5); ui.invoke_navigate(3);
+    snap(&win, &out, "41-account-off.png", 500);
+    ui.set_tw_pass("reset999".into());
+    ui.invoke_tw_begin();
+    snap(&win, &out, "42-account-setup.png", 500);
+    snap(&win, &out, "42b-account-qr-stage.png", 500);
+    ui.set_tw_codes("ABCDE-FGHJK    LMNPQ-RSTUV    WXYZ2-34567    ABCDE-FGHJK    LMNPQ-RSTUV    WXYZ2-34567    ABCDE-FGHJK    LMNPQ-RSTUV".into()); ui.set_tw_stage(3);
+    snap(&win, &out, "42c-account-codes.png", 500);
+    ui.set_tw_stage(0);
+    ui.set_ci_can_ai(true); ui.set_ci_title("Interpretation (kept with the test)".into()); ui.set_ci_shown(true);
+    snap(&win, &out, "43-interp-ai.png", 500);
+    ui.set_ci_shown(false);
+    ui.set_page(0);
     ui.set_home_editing(true);
     ui.invoke_home_toggle(5);
     snap(&win, &out, "17b-home-edit.png", 600);
@@ -471,6 +495,9 @@ fn main() {
     ui.set_upd_ready(true);
     ui.set_s_tab(7); ui.invoke_navigate(3); advance(500);
     snap(&win, &out, "56-about-updates.png", 700);
+    ui.set_is_beta(true); ui.set_beta_ack(true);
+    snap(&win, &out, "56b-about-beta.png", 500);
+    ui.set_is_beta(false); ui.set_beta_ack(false);
     ui.invoke_navigate(2); advance(300);
     ui.set_crash_text("LabDesk problem report\n======================\nVersion: 0.1.0\nSystem: windows x86_64\nData file size: 412 KB\n\nRecent actions\n--------------\n2026-11-06  Admin  approve order 12\n\nCrash notes\n-----------\n[2026-11-06T04:11:09Z] LabDesk 0.1.0 crashed at src/app.rs:1234: index out of bounds".into());
     ui.set_crash_shown(true); advance(500);
@@ -481,6 +508,9 @@ fn main() {
     ui.set_l_user("mutaib".into());
     for i in 1..=5 { ui.set_l_pass("wrong".into()); ui.invoke_sign_in(); if i == 4 { snap(&win, &out, "30-login-warning.png", 300); } }
     snap(&win, &out, "31-login-locked.png", 400);
+    ui.set_l_stage(1);
+    snap(&win, &out, "31b-login-code.png", 400);
+    ui.set_l_stage(0);
     ui.set_l_pass("reset999".into());
     ui.invoke_sign_in();
     println!("signed in while locked: {} (error: {})", ui.get_signed_in(), ui.get_err_login());

@@ -39,11 +39,13 @@ pub struct AiSettings {
     #[serde(default)] pub read_patient: bool,
     /// Delete the photo after the person has confirmed the values. Off by default: the photo stays with the report.
     #[serde(default)] pub delete_photos: bool,
+    /// Let the model suggest the interpretation text of a test (only the test and line names are sent, never a patient).
+    #[serde(default)] pub interpretation: bool,
 }
 fn default_provider() -> String { "openai_compat".into() }
 fn default_mode() -> String { "privacy".into() }
 impl Default for AiSettings {
-    fn default() -> Self { AiSettings { enabled: false, provider: default_provider(), model: String::new(), url: String::new(), mode: default_mode(), read_patient: false, delete_photos: false } }
+    fn default() -> Self { AiSettings { enabled: false, provider: default_provider(), model: String::new(), url: String::new(), mode: default_mode(), read_patient: false, delete_photos: false, interpretation: false } }
 }
 impl AiSettings {
     pub fn clean(&self) -> Result<AiSettings> {
@@ -91,6 +93,19 @@ Answer with JSON only, in this form: {\"results\":[{\"n\":3,\"value\":\"13.5\"}]
         let kind = match l.p.field.as_str() { "Numeric" | "Multiple ranges" => "number".to_string(), "Dropdown" if !l.p.options.is_empty() => format!("one of: {}", l.p.options.join(" / ")), _ => "text".to_string() };
         s.push_str(&format!("L{} | {} | {} | unit {} | {}\n", l.n, l.test, l.p.name, if l.p.unit.is_empty() { "-" } else { &l.p.unit }, kind));
     }
+    s
+}
+
+/// Ask for the general interpretation text of one test. Only the test name and its line names go out: no patient, no values.
+pub fn prompt_for_interpretation(test: &str, lines: &[String]) -> String {
+    let mut s = format!("You help a pathology laboratory write the standard interpretation note that is printed under a test on the report.\n\
+Test: {}\nResult lines: {}\n\
+Rules:\n\
+- Write 3 to 6 short plain sentences that explain, in general, what a high or a low result of this test can mean.\n\
+- Use simple words a patient can follow. No diagnosis, no treatment, no drug names or doses.\n\
+- End with one sentence saying the result must be read together with the doctor's examination.\n\
+- Plain text only: no headings, no bullet points, no markdown.\n", test.trim(), if lines.is_empty() { "-".to_string() } else { lines.join(", ") });
+    s.truncate(1500);
     s
 }
 
@@ -189,29 +204,34 @@ pub fn base64(data: &[u8]) -> String {
 }
 
 /// The request for one photo (JPEG) and one question. `key` is the lab's own API key (empty for a local model without one).
-pub fn build_request(s: &AiSettings, key: &str, prompt: &str, jpeg: &[u8]) -> Result<Request> {
+pub fn build_request(s: &AiSettings, key: &str, prompt: &str, jpeg: Option<&[u8]>) -> Result<Request> {
     let s = s.clean()?;
     check(s.enabled, "AI is switched off in Settings")?;
-    let b64 = base64(jpeg);
+    let b64 = jpeg.map(base64);
     let json_h = ("Content-Type".to_string(), "application/json".to_string());
     match s.provider.as_str() {
         "claude" => {
             check(!key.is_empty(), "Please enter the API key in Settings")?;
-            let body = json!({ "model": s.model, "max_tokens": 2000, "temperature": 0, "messages": [{ "role": "user", "content": [
-                { "type": "image", "source": { "type": "base64", "media_type": "image/jpeg", "data": b64 } }, { "type": "text", "text": prompt }] }] });
+            let mut parts = vec![];
+            if let Some(b) = &b64 { parts.push(json!({ "type": "image", "source": { "type": "base64", "media_type": "image/jpeg", "data": b } })); }
+            parts.push(json!({ "type": "text", "text": prompt }));
+            let body = json!({ "model": s.model, "max_tokens": 2000, "temperature": 0, "messages": [{ "role": "user", "content": parts }] });
             Ok(Request { url: "https://api.anthropic.com/v1/messages".into(), headers: vec![json_h, ("x-api-key".into(), key.into()), ("anthropic-version".into(), "2023-06-01".into())], body: body.to_string() })
         }
         "gemini" => {
             check(!key.is_empty(), "Please enter the API key in Settings")?;
-            let body = json!({ "contents": [{ "parts": [{ "text": prompt }, { "inline_data": { "mime_type": "image/jpeg", "data": b64 } }] }], "generationConfig": { "temperature": 0 } });
+            let mut parts = vec![json!({ "text": prompt })];
+            if let Some(b) = &b64 { parts.push(json!({ "inline_data": { "mime_type": "image/jpeg", "data": b } })); }
+            let body = json!({ "contents": [{ "parts": parts }], "generationConfig": { "temperature": 0 } });
             Ok(Request { url: format!("https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent", s.model), headers: vec![json_h, ("x-goog-api-key".into(), key.into())], body: body.to_string() })
         }
         p => {
             let (base, need_key) = if p == "openai" { ("https://api.openai.com/v1".to_string(), true) } else { (s.url.trim_end_matches('/').to_string(), false) };
             if need_key { check(!key.is_empty(), "Please enter the API key in Settings")?; }
             let url = if base.ends_with("/chat/completions") { base } else { format!("{base}/chat/completions") };
-            let body = json!({ "model": s.model, "temperature": 0, "messages": [{ "role": "user", "content": [
-                { "type": "text", "text": prompt }, { "type": "image_url", "image_url": { "url": format!("data:image/jpeg;base64,{b64}") } }] }] });
+            let mut parts = vec![json!({ "type": "text", "text": prompt })];
+            if let Some(b) = &b64 { parts.push(json!({ "type": "image_url", "image_url": { "url": format!("data:image/jpeg;base64,{b}") } })); }
+            let body = json!({ "model": s.model, "temperature": 0, "messages": [{ "role": "user", "content": parts }] });
             let mut headers = vec![json_h];
             if !key.is_empty() { headers.push(("Authorization".into(), format!("Bearer {key}"))); }
             Ok(Request { url, headers, body: body.to_string() })
@@ -241,6 +261,12 @@ mod tests {
         LineSpec { n, order_test_id: 7, test: "CBC".into(), p: Parameter { id: id.into(), name: name.into(), field: field.into(), low, high, options: options.iter().map(|s| s.to_string()).collect(), ..Default::default() } }
     }
     #[test]
+    fn interpretation_prompt_has_no_patient_data() {
+        let p = prompt_for_interpretation("Thyroid Stimulating Hormone", &["TSH".into()]);
+        assert!(p.contains("Thyroid Stimulating Hormone") && p.contains("TSH") && p.contains("doctor"));
+        assert!(p.len() <= 1500);
+    }
+    #[test]
     fn base64_matches_known_values() {
         assert_eq!(base64(b""), ""); assert_eq!(base64(b"f"), "Zg=="); assert_eq!(base64(b"fo"), "Zm8="); assert_eq!(base64(b"foo"), "Zm9v"); assert_eq!(base64(b"foobar"), "Zm9vYmFy");
     }
@@ -266,23 +292,26 @@ mod tests {
     #[test]
     fn requests_have_each_providers_shape_and_keys_stay_in_headers() {
         let mut s = AiSettings { enabled: true, model: "m1".into(), ..Default::default() };
-        assert!(build_request(&s, "", "q", b"x").is_err(), "local needs an address");
+        assert!(build_request(&s, "", "q", Some(b"x")).is_err(), "local needs an address");
         s.url = "http://192.168.1.20:11434/v1/".into();
-        let r = build_request(&s, "", "q", b"x").unwrap();
+        let r = build_request(&s, "", "q", Some(b"x")).unwrap();
         assert_eq!(r.url, "http://192.168.1.20:11434/v1/chat/completions");
         assert!(!r.headers.iter().any(|h| h.0 == "Authorization"));
         assert!(r.body.contains("data:image/jpeg;base64,eA=="));
         s.provider = "claude".into();
-        assert!(build_request(&s, "", "q", b"x").is_err(), "cloud needs a key");
-        let r = build_request(&s, "sk-1", "q", b"x").unwrap();
+        assert!(build_request(&s, "", "q", Some(b"x")).is_err(), "cloud needs a key");
+        let r = build_request(&s, "sk-1", "q", Some(b"x")).unwrap();
         assert!(r.url.starts_with("https://api.anthropic.com/") && r.headers.iter().any(|h| h.0 == "x-api-key" && h.1 == "sk-1") && !r.body.contains("sk-1"));
         s.provider = "gemini".into();
-        let r = build_request(&s, "g-1", "q", b"x").unwrap();
+        let r = build_request(&s, "g-1", "q", Some(b"x")).unwrap();
         assert!(r.url.ends_with("/models/m1:generateContent") && !r.url.contains("g-1"));
         s.provider = "openai".into();
-        assert!(build_request(&s, "o-1", "q", b"x").unwrap().headers.iter().any(|h| h.1 == "Bearer o-1"));
+        assert!(build_request(&s, "o-1", "q", Some(b"x")).unwrap().headers.iter().any(|h| h.1 == "Bearer o-1"));
         s.enabled = false;
-        assert!(build_request(&s, "o-1", "q", b"x").is_err(), "off means off");
+        assert!(build_request(&s, "o-1", "q", Some(b"x")).is_err(), "off means off");
+        s.enabled = true;
+        let r = build_request(&s, "o-1", "q", None).unwrap();
+        assert!(!r.body.contains("image_url"), "a text-only request carries no image");
     }
     #[test]
     fn replies_are_read_per_provider() {

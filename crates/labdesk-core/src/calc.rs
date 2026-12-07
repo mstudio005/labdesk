@@ -143,8 +143,9 @@ pub fn range_for(p: &Parameter, patient: &Patient) -> Parameter {
     out
 }
 
-/// "" (normal / not applicable), "L", "H" or "Critical".
+/// "" (normal / not applicable), "L", "H", "Critical", or "A" (a dropdown choice the lab marked to be highlighted).
 pub fn flag_for(p: &Parameter, value: &str, patient: &Patient) -> &'static str {
+    if p.is_flagged_choice(value) { return "A"; }
     let p = range_for(p, patient);
     if value.is_empty() || !p.is_numeric() { return ""; }
     let Ok(n) = value.trim().parse::<f64>() else { return "" };

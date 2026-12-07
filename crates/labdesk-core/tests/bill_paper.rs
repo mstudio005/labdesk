@@ -30,10 +30,10 @@ fn bill_prefs_default_to_no_header_on_a4_and_are_remembered() {
     let mut s = Store::open_in_memory().unwrap();
     let p = s.bill_prefs().unwrap();
     assert_eq!((p.header, p.paper.as_str(), p.roll_mm()), (false, "a4", None));
-    s.set_bill_prefs(&desk(), &BillPrefs { header: true, paper: "roll80".into() }).unwrap();
+    s.set_bill_prefs(&desk(), &BillPrefs { header: true, paper: "roll80".into(), ..Default::default() }).unwrap();
     let p = s.bill_prefs().unwrap();
     assert_eq!((p.header, p.roll_mm()), (true, Some(80.0)));
-    s.set_bill_prefs(&desk(), &BillPrefs { header: false, paper: "nonsense".into() }).unwrap();
+    s.set_bill_prefs(&desk(), &BillPrefs { header: false, paper: "nonsense".into(), ..Default::default() }).unwrap();
     assert_eq!(s.bill_prefs().unwrap().paper, "a4");
     assert!(s.set_bill_prefs(&Actor::new("Tech", Role::Technician), &BillPrefs::default()).is_err());
 }
