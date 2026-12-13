@@ -48,3 +48,21 @@ fn qr_code_is_square() {
     let (n, m) = labdesk_core::photos::qr_modules("http://192.168.1.5:47670/p/abc").unwrap();
     assert_eq!(m.len(), n * n);
 }
+
+#[test]
+fn a_qr_code_is_read_back_from_a_phone_style_photo() {
+    use labdesk_core::photos::{qr_modules, qr_read};
+    let text = "LabDesk report B00012 Ref:0123456789";
+    let (n, dark) = qr_modules(text).unwrap();
+    // a "photo": the code is small, in the middle of a big noisy-white page, and saved as JPEG
+    let (scale, w, h) = (5usize, 1400usize, 1800usize);
+    let (ox, oy) = (900usize, 1300usize);
+    let mut img = image::GrayImage::from_pixel(w as u32, h as u32, image::Luma([235u8]));
+    for my in 0..n { for mx in 0..n {
+        if dark[my * n + mx] { for dy in 0..scale { for dx in 0..scale { img.put_pixel((ox + mx * scale + dx) as u32, (oy + my * scale + dy) as u32, image::Luma([25u8])); } } }
+    } }
+    let mut jpeg = Vec::new();
+    image::DynamicImage::ImageLuma8(img).write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+    assert_eq!(qr_read(&jpeg).as_deref(), Some(text));
+    assert_eq!(qr_read(&[1, 2, 3]), None);
+}

@@ -2,7 +2,35 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) (while the number starts with 0, any release may change things).
 
-## [Unreleased]
+## [1.1.0-beta.4]
+
+### Added
+- **Check a printed report with a phone** (Scan page, USE A PHONE). LabDesk shows a code; the phone opens a page from LabDesk on the lab Wi-Fi, takes a photo of the printed report (or picks a picture of it), and LabDesk reads the QR code from the photo and shows the patient, the report and whether the paper is genuine. The USB scanner still works (marked legacy).
+- **AI on New Patient reads the tests and the results too.** One photo fills the patient's details, chooses the tests that are written on the paper and keeps the values it read; they are saved as a draft when you press Register (nobody has approved them). To read results later, use PHOTO / AI inside the result sheet as before.
+- **Size of interpretations, any size you like:** type a percentage (60 to 180, 100 = normal) for the whole lab in Settings > Report paper, and optionally a different percentage for each test in the test editor.
+
+### Changed
+- **"Paid now" starts as the full bill** and follows the total until you type your own amount.
+- **The backup password is hidden** in Settings > Data & backup. SHOW asks for your password, and for the authenticator code if you use one.
+- Interpretations that came with the test list (tables and lists written as web text) now print as real tables, bullets and headings inside the box. The box keeps a little more room above the bottom margin, so it does not touch a signature printed on the letterhead.
+
+### Fixed
+- **Report paper settings no longer overflow** their box.
+- **The end-of-report line and the signature now print at the bottom of the last page** and are no longer left alone on an extra page; if only they would spill over, the report text is made slightly smaller until it fits.
+- **High and low results were not coloured** for tests whose normal range was only typed as text, such as "Up to 40" or "Male: 13 - 17". LabDesk now reads the limits from that text. Reports saved earlier are coloured too when printed again.
+
+### Changed
+- **Interpretations print in a neat box** with bullets, headings and tables. Type `- ` for a bullet, `# ` for a heading, and put `|` between columns to make a table. Long text no longer runs off the page.
+- **High results print red bold and low results blue bold.** Settings > Report paper can switch back to plain black bold.
+- **One switch for all interpretations:** the big button at the top of Settings > Tests prints the interpretation of every test that has one. Each test can opt out (Interpretation on report: Never) or always print (Always).
+- The "Approved by: name" line at the end of a report is now off by default. Settings > Report paper can turn it on.
+
+### Security
+- **The lab data file is now encrypted on disk** (AES-256 with SQLCipher). The key is made on the computer and protected by Windows for the signed-in user, so a copy of `lab.db` taken to another computer, a USB stick or a cloud folder cannot be read. An older, open data file is converted on the first start; the open copy and its journal files are overwritten and deleted. If the conversion cannot be checked, nothing is changed.
+- **Every backup is now encrypted.** There is no "Not locked" choice any more. A lab with no backup password gets a strong one made by LabDesk, shown once to an Admin to write down; an Admin can read or change it in Settings > Data & backup. Backups from older versions that were not locked are locked the next time a backup is made. Backup keys now use 600,000 PBKDF2 rounds (older backups still open).
+- Backups and restores are done in memory: an open copy of the data is never written to the disk. Deleted data is overwritten inside the database file (`secure_delete`).
+- Leftover files that could hold patient data (AI request files, test previews, old restore copies) are removed when LabDesk starts.
+- **Important:** the data now opens only on the computer and Windows user that made it. To move to a new computer, restore a backup (you need the backup password).
 
 ### Fixed
 - A report with more than one test no longer cuts a test in half at the page end. A test that does not fit in the space left starts on the next page.

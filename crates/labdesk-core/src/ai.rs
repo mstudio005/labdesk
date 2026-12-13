@@ -104,7 +104,7 @@ Rules:\n\
 - Write 3 to 6 short plain sentences that explain, in general, what a high or a low result of this test can mean.\n\
 - Use simple words a patient can follow. No diagnosis, no treatment, no drug names or doses.\n\
 - End with one sentence saying the result must be read together with the doctor's examination.\n\
-- Plain text only: no headings, no bullet points, no markdown.\n", test.trim(), if lines.is_empty() { "-".to_string() } else { lines.join(", ") });
+- Plain text only. You may start a line with \"- \" for a bullet point. No markdown symbols such as ** or #.\n", test.trim(), if lines.is_empty() { "-".to_string() } else { lines.join(", ") });
     s.truncate(1500);
     s
 }
@@ -114,6 +114,37 @@ pub fn prompt_for_patient() -> String {
 Return only what is clearly written. Leave out anything you are not sure about. Do not guess.\n\
 Answer with JSON only, in this form: {\"patient\":{\"first_name\":\"\",\"last_name\":\"\",\"age\":\"\",\"age_unit\":\"Years\",\"gender\":\"Male\",\"phone\":\"\",\"referral\":\"\"}}\n\
 age_unit is Years, Months or Days. gender is Male, Female or Other. Do not read any government ID number.".into()
+}
+
+/// For the registration photo: every result line of every test the lab offers, so the AI can also say which tests are on the
+/// paper and what the values are. `order_test_id` holds the TEST's id here (there is no order yet).
+pub fn catalogue_lines(tests: &[crate::model::TestDef]) -> Vec<LineSpec> {
+    let mut v = Vec::new();
+    for t in tests.iter().filter(|t| !t.disabled) {
+        for p in t.config.parameters.iter().filter(|p| p.is_result_field() && p.formula.is_empty() && !p.hidden) {
+            v.push(LineSpec { n: v.len() + 1, order_test_id: t.id, test: t.name.clone(), p: p.clone() });
+        }
+    }
+    v
+}
+
+/// One question for the registration photo: the patient's details AND any test results that are written on the paper.
+pub fn prompt_for_registration(lines: &[LineSpec]) -> String {
+    let mut s = String::from("You read a patient's details, and any laboratory results, from a photo of a registration slip, a prescription, a report or a handwritten sheet.\n\
+Return only what is clearly written. Leave out anything you are not sure about. Do not guess.\n\
+Answer with JSON only, in this form: {\"patient\":{\"first_name\":\"\",\"last_name\":\"\",\"age\":\"\",\"age_unit\":\"Years\",\"gender\":\"Male\",\"phone\":\"\",\"referral\":\"\"},\"results\":[{\"n\":3,\"value\":\"13.5\"}]}\n\
+age_unit is Years, Months or Days. gender is Male, Female or Other. Do not read any government ID number.\n\
+\"results\" is only for values that are written on the paper. Below is the list of result lines the lab can report, each with a short number. Copy a value exactly as written, with the same decimal point. Never round, convert units or guess. Ignore printed normal ranges and H/L marks. For lines with options answer with one of the listed options. If the paper has no results, leave \"results\" empty.\n\nLines:\n");
+    for l in lines {
+        let kind = match l.p.field.as_str() { "Numeric" | "Multiple ranges" => "number".to_string(), "Dropdown" if !l.p.options.is_empty() => format!("one of: {}", l.p.options.join(" / ")), _ => "text".to_string() };
+        s.push_str(&format!("L{} | {} | {} | unit {} | {}\n", l.n, l.test, l.p.name, if l.p.unit.is_empty() { "-" } else { &l.p.unit }, kind));
+    }
+    s
+}
+
+/// The answer to `prompt_for_registration`: the patient (if any) and the proposed values (each tied to a TEST id).
+pub fn parse_registration(reply: &str, lines: &[LineSpec]) -> (Option<PatientGuess>, Vec<Proposed>) {
+    (parse_patient(reply), parse_results(reply, lines))
 }
 
 // ---------- what comes back ----------

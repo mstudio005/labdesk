@@ -25,19 +25,19 @@ const MAX_BODY: usize = 8 * 1024 * 1024;
 const MAX_WAITING: usize = 12;
 
 struct Session { token: String, expires: Instant }
-pub struct Phone { session: Mutex<Option<Session>>, inbox: Mutex<Vec<Vec<u8>>>, port: Mutex<Option<u16>> }
+pub struct Phone { session: Mutex<Option<Session>>, inbox: Mutex<Vec<Vec<u8>>>, reports: Mutex<Vec<Vec<u8>>>, port: Mutex<Option<u16>> }
 
 impl Phone {
-    pub fn new() -> Phone { Phone { session: Mutex::new(None), inbox: Mutex::new(Vec::new()), port: Mutex::new(None) } }
+    pub fn new() -> Phone { Phone { session: Mutex::new(None), inbox: Mutex::new(Vec::new()), reports: Mutex::new(Vec::new()), port: Mutex::new(None) } }
     pub fn open(&self) -> String {
         let mut raw = [0u8; 16];
         getrandom::fill(&mut raw).expect("the system has random numbers");
         let token: String = raw.iter().map(|b| format!("{b:02x}")).collect();
         *self.session.lock().expect("phone lock") = Some(Session { token: token.clone(), expires: Instant::now() + LIFETIME });
-        self.inbox.lock().expect("phone lock").clear();
+        self.inbox.lock().expect("phone lock").clear(); self.reports.lock().expect("phone lock").clear();
         token
     }
-    pub fn close(&self) { *self.session.lock().expect("phone lock") = None; self.inbox.lock().expect("phone lock").clear(); }
+    pub fn close(&self) { *self.session.lock().expect("phone lock") = None; self.inbox.lock().expect("phone lock").clear(); self.reports.lock().expect("phone lock").clear(); }
     pub fn is_open(&self) -> bool { matches!(&*self.session.lock().expect("phone lock"), Some(s) if s.expires > Instant::now()) }
     fn valid(&self, token: &str) -> bool {
         let g = self.session.lock().expect("phone lock");
@@ -45,6 +45,8 @@ impl Phone {
     }
     /// The photos that arrived since the last call.
     pub fn take(&self) -> Vec<Vec<u8>> { std::mem::take(&mut *self.inbox.lock().expect("phone lock")) }
+    /// Photos of printed reports (to read their QR code) that arrived since the last call.
+    pub fn take_reports(&self) -> Vec<Vec<u8>> { std::mem::take(&mut *self.reports.lock().expect("phone lock")) }
 }
 impl Default for Phone { fn default() -> Self { Phone::new() } }
 
@@ -96,6 +98,15 @@ document.getElementById('cam').onchange=function(e){go(e.target.files[0]);e.targ
 document.getElementById('gal').onchange=function(e){go(e.target.files[0]);e.target.value='';};
 </script></body></html>"##;
 
+/// The same page, set up for checking a printed report: the photo goes to the report check, not to a result sheet.
+fn scan_page() -> String {
+    PAGE.replace("/up'", "/rp'")
+        .replace("<title>LabDesk photo</title>", "<title>LabDesk report check</title>")
+        .replace("<h1>LabDesk: send a photo</h1>", "<h1>LabDesk: check a report</h1>")
+        .replace("<p>Hold the phone straight above the paper. Make sure all the numbers can be read, then take the photo.</p>", "<p>Take a photo of the printed report so that the square QR code is sharp and fully in the picture. Or choose a picture or screenshot of the report from the gallery. LabDesk reads the code and shows the patient and the report on the computer.</p>")
+        .replace("Sent ('+sent+'). You can take another photo, or go back to the computer.", "Sent ('+sent+'). Look at the computer screen. You can check another report.")
+}
+
 const GONE: &str = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><body style='font-family:system-ui;padding:22px'><h2>This link has finished</h2><p>Scan the QR code on the LabDesk screen again.</p>";
 
 /// Decide the answer. Pure (no network) so it is tested directly.
@@ -109,6 +120,15 @@ pub fn handle(p: &Phone, peer: IpAddr, method: &str, target: &str, content_type:
     }
     match (method, tail) {
         ("GET", "") => Reply { status: 200, content_type: "text/html; charset=utf-8", body: PAGE.as_bytes().to_vec() },
+        ("GET", "scan") => Reply { status: 200, content_type: "text/html; charset=utf-8", body: scan_page().into_bytes() },
+        ("POST", "rp") => {
+            if !content_type.starts_with("image/jpeg") { return text(415, "JPEG only"); }
+            if body.len() < 1000 || body.len() > MAX_BODY || !body.starts_with(&[0xFF, 0xD8]) { return text(400, "Not a usable photo"); }
+            let mut inbox = p.reports.lock().expect("phone lock");
+            if inbox.len() >= MAX_WAITING { return text(429, "Too many photos waiting on the computer"); }
+            inbox.push(body.to_vec());
+            text(200, "ok")
+        }
         ("POST", "up") => {
             if !content_type.starts_with("image/jpeg") { return text(415, "JPEG only"); }
             if body.len() < 1000 || body.len() > MAX_BODY || !body.starts_with(&[0xFF, 0xD8]) { return text(400, "Not a usable photo"); }

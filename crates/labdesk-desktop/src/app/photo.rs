@@ -84,7 +84,7 @@ impl Ctl {
             "AI reading is off. You can still keep the photo with the report and type the values while looking at it. An Admin can turn AI on in Settings > Photo & AI.".to_string()
         } else {
             let who = if risk { format!("PRIVACY RISK: the photo is sent over the internet to {}.", ai::provider_label(&s.provider)) } else { "The photo goes only to your own model.".to_string() };
-            let how = if kind == 1 { "The photo is sent as it is, because it shows the patient's details. Do not photograph ID cards.".to_string() } else if s.mode == "privacy" { "Privacy mode: only what is not covered by a black box is sent.".to_string() } else { "Full photo: everything on the photo is sent, including any name written on it.".to_string() };
+            let how = if kind == 1 { "The photo is sent as it is, because it shows the patient's details and any results written on it. Do not photograph ID cards.".to_string() } else if s.mode == "privacy" { "Privacy mode: only what is not covered by a black box is sent.".to_string() } else { "Full photo: everything on the photo is sent, including any name written on it.".to_string() };
             format!("{who} {how}")
         };
         ui.set_ph_ai_note(note.into());
@@ -230,7 +230,9 @@ impl Ctl {
         if privacy && hides.is_empty() && !ui.get_ph_nothing() { return self.toast("Cover the name and other personal details with black boxes first (drag on the photo), or tick that there is nothing personal on it.", true); }
         let lines = if kind == 0 { self.st.borrow().order.as_ref().map(ai::lines_for).unwrap_or_default() } else { vec![] };
         if kind == 0 && lines.is_empty() { return self.toast("This report has no open result lines for the AI to fill.", true); }
-        let prompt = if kind == 0 { ai::prompt_for_results(&lines) } else { ai::prompt_for_patient() };
+        let cat = if kind == 1 { ai::catalogue_lines(&self.st.borrow().store.tests().unwrap_or_default()) } else { vec![] };
+        let prompt = if kind == 0 { ai::prompt_for_results(&lines) } else { ai::prompt_for_registration(&cat) };
+        let lines = if kind == 0 { lines } else { cat };
         let prepared = match ai_client::prepare_jpeg(&jpeg, if privacy { &hides } else { &[] }, 1800) { Ok(p) => p, Err(e) => return self.toast(&e, true) };
         let key = ai_client::load_key(&self.opts.data_dir);
         let req = match ai::build_request(&s, &key, &prompt, Some(&prepared)) { Ok(r) => r, Err(e) => return self.fail(e) };
@@ -258,14 +260,23 @@ impl Ctl {
         if !ui.get_ph_shown() { return; }
         let text = match done.result.and_then(|b| ai::reply_text(&done.provider, &b).map_err(|e| e.to_string())) { Ok(t) => t, Err(e) => return self.toast(&e, true) };
         if done.kind == 1 {
-            let Some(g) = ai::parse_patient(&text) else { return self.toast("The AI could not read any details from this photo. Try a clearer photo.", true) };
-            ui.set_f_first(g.first_name.as_str().into()); ui.set_f_last(g.last_name.as_str().into()); ui.set_f_age(g.age.as_str().into());
-            ui.set_f_age_type(match g.age_unit.as_str() { "Months" => 1, "Days" => 2, _ => 0 });
-            if !g.gender.is_empty() { ui.set_f_gender(match g.gender.as_str() { "Female" => 1, "Other" => 2, _ => 0 }); }
-            ui.set_f_phone(g.phone.as_str().into());
-            if !g.referral.trim().is_empty() { ui.set_f_ref(1); ui.set_f_doctor(g.referral.as_str().into()); }
+            let (guess, vals) = ai::parse_registration(&text, &done.lines);
+            if guess.is_none() && vals.is_empty() { return self.toast("The AI could not read any details from this photo. Try a clearer photo.", true); }
+            if let Some(g) = guess {
+                ui.set_f_first(g.first_name.as_str().into()); ui.set_f_last(g.last_name.as_str().into()); ui.set_f_age(g.age.as_str().into());
+                ui.set_f_age_type(match g.age_unit.as_str() { "Months" => 1, "Days" => 2, _ => 0 });
+                if !g.gender.is_empty() { ui.set_f_gender(match g.gender.as_str() { "Female" => 1, "Other" => 2, _ => 0 }); }
+                ui.set_f_phone(g.phone.as_str().into());
+                if !g.referral.trim().is_empty() { ui.set_f_ref(1); ui.set_f_doctor(g.referral.as_str().into()); }
+            }
+            let mut tests = std::collections::BTreeSet::new();
+            for v in &vals { tests.insert(v.order_test_id); }
+            let (nt, nv) = (tests.len(), vals.len());
+            { let mut st = self.st.borrow_mut(); for t in tests { st.selected.insert(t); } st.reg_values = vals; }
+            self.ai_last.replace((done.provider, done.mode));
+            self.refresh_tests(); self.refresh_bill();
             self.photo_close();
-            return self.toast("Details filled from the photo. Check every field before you continue: the AI can make mistakes.", false);
+            return self.toast(&if nv > 0 { format!("Details filled, {nt} test{} chosen and {nv} value{} read from the photo. They are saved as a draft when you press Register. Check everything: the AI can make mistakes.", if nt == 1 { "" } else { "s" }, if nv == 1 { "" } else { "s" }) } else { "Details filled from the photo. Check every field before you continue: the AI can make mistakes.".to_string() }, false);
         }
         let rows = ai::parse_results(&text, &done.lines);
         if rows.is_empty() { return self.toast("The AI did not find any values it was sure of. Try a clearer, closer photo.", true); }

@@ -5,6 +5,7 @@
 //! every change in a transaction and recorded in the append-only audit log.
 use crate::calc::{calculate_results, flag_for};
 use crate::error::{check, Error, Result};
+use crate::keystore;
 use crate::model::*;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -14,7 +15,7 @@ const SCHEMA: &str = include_str!("schema.sql");
 pub(crate) const SCHEMA_VERSION: i64 = 6;
 const METHODS: [&str; 4] = ["Cash", "UPI", "Card", "Bank"];
 
-pub struct Store { pub(crate) conn: Connection, pub(crate) lock_secs: i64 }
+pub struct Store { pub(crate) conn: Connection, pub(crate) lock_secs: i64, pub(crate) path: Option<std::path::PathBuf>, pub(crate) key: Option<[u8; 32]> }
 
 pub(crate) fn now() -> String { chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true) }
 /// Today's date in India (the lab's day boundary), as YYYY-MM-DD.
@@ -158,20 +159,91 @@ pub(crate) fn migrate(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-impl Store {
-    /// Open (creating if needed) the lab database. WAL + full sync keeps data safe through power cuts.
-    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let conn = Connection::open(path)?;
-        Self::init(conn)
+fn key_sql(key: &[u8; 32]) -> String { format!("x'{}'", key.iter().map(|b| format!("{b:02x}")).collect::<String>()) }
+fn sql_quote(p: &Path) -> String { p.to_string_lossy().replace('\'', "''") }
+fn sibling(p: &Path, ext: &str) -> std::path::PathBuf { let mut n = p.file_name().map(|n| n.to_os_string()).unwrap_or_else(|| "lab.db".into()); n.push("."); n.push(ext); p.with_file_name(n) }
+fn is_plain_sqlite(p: &Path) -> bool {
+    use std::io::Read;
+    let mut h = [0u8; 16];
+    std::fs::File::open(p).and_then(|mut f| f.read_exact(&mut h)).is_ok() && &h == b"SQLite format 3\0"
+}
+/// Give the key to SQLCipher. Must be the first thing done on a new connection.
+pub(crate) fn apply_key(conn: &Connection, key: &[u8; 32]) -> Result<()> {
+    conn.execute_batch(&format!("PRAGMA key = \"{}\";", key_sql(key)))?;
+    let _ = conn.execute_batch("PRAGMA cipher_memory_security = ON;");
+    Ok(())
+}
+fn readable(conn: &Connection) -> bool { conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0)).is_ok() }
+/// Write everything in `src` into a new locked database file.
+pub(crate) fn export_locked(src: &Connection, dest: &Path, key: &[u8; 32]) -> Result<()> {
+    let v: i64 = src.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let _ = std::fs::remove_file(dest);
+    src.execute_batch(&format!("ATTACH DATABASE '{}' AS locked KEY \"{}\"; SELECT sqlcipher_export('locked'); PRAGMA locked.user_version = {v}; DETACH DATABASE locked;", sql_quote(dest), key_sql(key)))?;
+    Ok(())
+}
+fn same_content(a: &Connection, b: &Connection) -> Result<bool> {
+    let mut st = a.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")?;
+    let names: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?;
+    for n in names {
+        let q = format!("SELECT count(*) FROM \"{}\"", n.replace('"', "\"\""));
+        let (x, y): (i64, i64) = (a.query_row(&q, [], |r| r.get(0))?, b.query_row(&q, [], |r| r.get(0)).unwrap_or(-1));
+        if x != y { return Ok(false); }
     }
-    pub fn open_in_memory() -> Result<Self> { Self::init(Connection::open_in_memory()?) }
-    fn init(conn: Connection) -> Result<Self> {
+    Ok(true)
+}
+/// An older LabDesk kept the data in an open file. Make a locked copy, check it holds the same things, swap it in and wipe the open one.
+fn lock_plain_database(path: &Path, key: &[u8; 32]) -> Result<()> {
+    let (tmp, old) = (sibling(path, "enc-tmp"), sibling(path, "plain-old"));
+    {
+        let src = Connection::open(path)?;
+        let _ = src.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        let ok: String = src.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+        if ok != "ok" { return Err(Error::Rule("The lab data file is damaged, so it was not locked. Nothing was changed. Restore a backup.".into())); }
+        export_locked(&src, &tmp, key)?;
+        let dst = Connection::open(&tmp)?;
+        apply_key(&dst, key)?;
+        if !readable(&dst) || !same_content(&src, &dst)? {
+            drop(dst); keystore::shred(&tmp);
+            return Err(Error::Rule("The locked copy of the lab data did not match, so nothing was changed.".into()));
+        }
+    }
+    std::fs::rename(path, &old).map_err(|e| Error::Rule(format!("Could not lock the lab data: {e}")))?;
+    std::fs::rename(&tmp, path).map_err(|e| Error::Rule(format!("Could not lock the lab data: {e}")))?;
+    keystore::shred(&old);
+    for ext in ["-wal", "-shm"] { let mut n = path.file_name().unwrap_or_default().to_os_string(); n.push(ext); keystore::shred(&path.with_file_name(n)); }
+    Ok(())
+}
+
+impl Store {
+    /// Open (creating if needed) the lab database. The file is locked with AES-256 (SQLCipher); the key lives on this
+    /// computer (see `keystore`). An older open file is locked on the first start. WAL + full sync keeps data safe through power cuts.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref().to_path_buf();
+        let (tmp, old) = (sibling(&path, "enc-tmp"), sibling(&path, "plain-old"));
+        if !path.exists() && tmp.exists() { let _ = std::fs::rename(&tmp, &path); } // an earlier start was cut off after the check, before the swap
+        if old.exists() { keystore::shred(&old); }
+        let exists = std::fs::metadata(&path).map(|m| m.len() > 0).unwrap_or(false);
+        let plain = exists && is_plain_sqlite(&path);
+        let key = keystore::load_or_create(&path, !exists || plain)?;
+        if plain { lock_plain_database(&path, &key)?; }
+        let conn = Connection::open(&path)?;
+        apply_key(&conn, &key)?;
+        if !readable(&conn) {
+            return Err(Error::Rule("The lab data cannot be opened with this computer's key. It can only be opened on the computer and Windows user that made it. Restore the newest backup (you need the backup password).".into()));
+        }
+        Self::init(conn, Some(path), Some(key))
+    }
+    pub fn open_in_memory() -> Result<Self> { Self::init(Connection::open_in_memory()?, None, None) }
+    pub(crate) fn init(conn: Connection, path: Option<std::path::PathBuf>, key: Option<[u8; 32]>) -> Result<Self> {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "FULL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.pragma_update(None, "secure_delete", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         migrate(&conn)?;
-        Ok(Self { conn, lock_secs: crate::users::LOCK_SECONDS })
+        let mut s = Self { conn, lock_secs: crate::users::LOCK_SECONDS, path, key };
+        s.ensure_backup_password()?;
+        Ok(s)
     }
 }
 
@@ -179,6 +251,7 @@ impl Store {
 
     /// Consistent copy of the whole database (safe while the app is running). Use for daily backups.
     pub fn backup_to(&self, dest: impl AsRef<Path>) -> Result<()> {
+        // (still locked with this computer's key: a copy for the test and bench tools, not a real backup)
         let dest = dest.as_ref();
         if dest.exists() { return Err(Error::Rule("Backup file already exists".into())); }
         self.conn.execute("VACUUM INTO ?1", [dest.to_string_lossy().as_ref()])?;

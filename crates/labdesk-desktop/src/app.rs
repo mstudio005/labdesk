@@ -55,7 +55,7 @@ impl Default for Options { fn default() -> Self { Self::new() } }
 struct MailDone { result: Result<(), String>, order: i64, to: String }
 /// An action waiting for the person to answer the "Are you sure?" box.
 #[derive(Clone, Copy, PartialEq)]
-enum Pending { SendEmail(i64), SamePerson(i64), SaveUser, CreateUser, RemoveUser(i64), NewRecovery, DeleteOrder(i64), Restore, RestoreFirstRun, DefaultTests, Hold(i64), Reject(i64), ResetTotp(i64) }
+enum Pending { SendEmail(i64), SamePerson(i64), SaveUser, CreateUser, RemoveUser(i64), NewRecovery, DeleteOrder(i64), Restore, RestoreFirstRun, DefaultTests, Hold(i64), Reject(i64), ResetTotp(i64), RevealBackupPw }
 
 struct State {
     store: Store,
@@ -104,6 +104,8 @@ struct State {
     matches: Rc<VecModel<PatRow>>,
     /// The person said "no, this is a new person", so do not ask again for this form.
     skip_match: bool,
+    paid_auto: bool,
+    reg_values: Vec<labdesk_core::ai::Proposed>,
     pay_target: Option<PayTarget>,
     pat_pays: Rc<VecModel<PayRow>>,
     ap_rows: Rc<VecModel<SumRow>>,
@@ -120,14 +122,14 @@ struct State {
 #[derive(Clone, Copy)]
 enum PayTarget { Order(i64), Patient(i64) }
 
-pub struct Ctl { sec: RefCell<security::SecState>, ph: RefCell<photo::PhotoState>, ph_timer: Timer, ai_rx: RefCell<Option<std::sync::mpsc::Receiver<photo::AiDone>>>, ai_timer: Timer, ai_last: RefCell<(String, String)>, mail_rx: RefCell<Option<std::sync::mpsc::Receiver<MailDone>>>, mail_timer: Timer, win_drag: std::cell::Cell<(f32, f32)>, win_normal: std::cell::Cell<(f32, f32)>, upd_again: Timer, win_timer: Timer, crash_text: RefCell<String>, upd_rx: RefCell<Option<std::sync::mpsc::Receiver<updater::Outcome>>>, upd_timer: Timer, print_after: std::cell::Cell<bool>, rx: RefCell<Option<std::sync::mpsc::Receiver<String>>>, rx_timer: Timer, capture: RefCell<Option<labdesk_core::capture::Capture>>, ui: Weak<AppWindow>, st: RefCell<State>, opts: Options, toast_timer: Timer, lock_timer: Timer, backup_timer: Timer, me: RefCell<std::rc::Weak<Ctl>> }
+pub struct Ctl { sec: RefCell<security::SecState>, ph: RefCell<photo::PhotoState>, ph_timer: Timer, sc_timer: Timer, ai_rx: RefCell<Option<std::sync::mpsc::Receiver<photo::AiDone>>>, ai_timer: Timer, ai_last: RefCell<(String, String)>, mail_rx: RefCell<Option<std::sync::mpsc::Receiver<MailDone>>>, mail_timer: Timer, win_drag: std::cell::Cell<(f32, f32)>, win_normal: std::cell::Cell<(f32, f32)>, upd_again: Timer, win_timer: Timer, crash_text: RefCell<String>, upd_rx: RefCell<Option<std::sync::mpsc::Receiver<updater::Outcome>>>, upd_timer: Timer, print_after: std::cell::Cell<bool>, rx: RefCell<Option<std::sync::mpsc::Receiver<String>>>, rx_timer: Timer, capture: RefCell<Option<labdesk_core::capture::Capture>>, ui: Weak<AppWindow>, st: RefCell<State>, opts: Options, toast_timer: Timer, lock_timer: Timer, backup_timer: Timer, me: RefCell<std::rc::Weak<Ctl>> }
 
 /// Connect `ui` to `store` and show the home screen. Keep the returned handle alive while the UI runs.
 pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
     let st = State { quick_view: false, store, user: None, pending: None, restore_file: None, doctors: Rc::new(VecModel::default()), help: Rc::new(VecModel::default()), deleted: Rc::new(VecModel::default()), te_base: None, tp: vec![], sel: vec![], te_cfg: TestConfig::default(), fp_ranges: None, ar: vec![], ci_kind: 0, interp_plain: String::new(), copy_ids: vec![], copy_model: Rc::new(VecModel::default()), ar_model: Rc::new(VecModel::default()), admin_tests: Rc::new(VecModel::default()), bill_items: Rc::new(VecModel::default()), dept_chips: Rc::new(VecModel::default()), dept_sel: String::new(), row_model: Rc::new(VecModel::default()), users: Rc::new(VecModel::default()), selected: BTreeSet::new(), order: None, entries: HashMap::new(),
         orders: Rc::new(VecModel::default()), attention: Rc::new(VecModel::default()), tests: Rc::new(VecModel::default()),
         params: Rc::new(VecModel::default()), filters: Rc::new(VecModel::default()),
-        pats: Rc::new(VecModel::default()), finds: Rc::new(VecModel::default()), pat_tests: Rc::new(VecModel::default()), pat_tree: Rc::new(VecModel::default()), linked: None, matches: Rc::new(VecModel::default()), skip_match: false, pay_target: None, pat_pays: Rc::new(VecModel::default()), ap_rows: Rc::new(VecModel::default()), sm_rows: Rc::new(VecModel::default()), trends: vec![], tr_points: Rc::new(VecModel::default()), tr_names: Rc::new(VecModel::default()), sc_rows: Rc::new(VecModel::default()), mach_list: Rc::new(VecModel::default()), md_items: Rc::new(VecModel::default()), md_hists: Rc::new(VecModel::default()), md_cands: Rc::new(VecModel::default()) };
+        pats: Rc::new(VecModel::default()), finds: Rc::new(VecModel::default()), pat_tests: Rc::new(VecModel::default()), pat_tree: Rc::new(VecModel::default()), linked: None, matches: Rc::new(VecModel::default()), skip_match: false, paid_auto: true, reg_values: vec![], pay_target: None, pat_pays: Rc::new(VecModel::default()), ap_rows: Rc::new(VecModel::default()), sm_rows: Rc::new(VecModel::default()), trends: vec![], tr_points: Rc::new(VecModel::default()), tr_names: Rc::new(VecModel::default()), sc_rows: Rc::new(VecModel::default()), mach_list: Rc::new(VecModel::default()), md_items: Rc::new(VecModel::default()), md_hists: Rc::new(VecModel::default()), md_cands: Rc::new(VecModel::default()) };
     ui.set_orders(ModelRc::from(st.orders.clone()));
     ui.set_attention(ModelRc::from(st.attention.clone()));
     ui.set_tests(ModelRc::from(st.tests.clone()));
@@ -164,7 +166,7 @@ pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     ui.set_is_beta(env!("CARGO_PKG_VERSION").contains('-') || updater::beta_enabled(&opts.data_dir));
     ui.set_about_path(opts.db_path.display().to_string().into());
-    let c = Rc::new(Ctl { sec: RefCell::new(security::SecState::default()), ph: RefCell::new(photo::PhotoState::default()), ph_timer: Timer::default(), ai_rx: RefCell::new(None), ai_timer: Timer::default(), ai_last: RefCell::new((String::new(), String::new())), mail_rx: RefCell::new(None), mail_timer: Timer::default(), win_drag: std::cell::Cell::new((0.0, 0.0)), win_normal: std::cell::Cell::new((1360.0, 820.0)), upd_again: Timer::default(), win_timer: Timer::default(), crash_text: RefCell::new(String::new()), upd_rx: RefCell::new(None), upd_timer: Timer::default(), print_after: std::cell::Cell::new(false), rx: RefCell::new(None), rx_timer: Timer::default(), capture: RefCell::new(None), ui: ui.as_weak(), st: RefCell::new(st), opts, toast_timer: Timer::default(), lock_timer: Timer::default(), backup_timer: Timer::default(), me: RefCell::new(std::rc::Weak::new()) });
+    let c = Rc::new(Ctl { sec: RefCell::new(security::SecState::default()), ph: RefCell::new(photo::PhotoState::default()), ph_timer: Timer::default(), sc_timer: Timer::default(), ai_rx: RefCell::new(None), ai_timer: Timer::default(), ai_last: RefCell::new((String::new(), String::new())), mail_rx: RefCell::new(None), mail_timer: Timer::default(), win_drag: std::cell::Cell::new((0.0, 0.0)), win_normal: std::cell::Cell::new((1360.0, 820.0)), upd_again: Timer::default(), win_timer: Timer::default(), crash_text: RefCell::new(String::new()), upd_rx: RefCell::new(None), upd_timer: Timer::default(), print_after: std::cell::Cell::new(false), rx: RefCell::new(None), rx_timer: Timer::default(), capture: RefCell::new(None), ui: ui.as_weak(), st: RefCell::new(st), opts, toast_timer: Timer::default(), lock_timer: Timer::default(), backup_timer: Timer::default(), me: RefCell::new(std::rc::Weak::new()) });
     *c.me.borrow_mut() = Rc::downgrade(&c);
 
     macro_rules! on { ($setter:ident, |$c:ident $(, $a:ident)*| $body:expr) => {{ let $c = c.clone(); ui.$setter(move |$($a),*| $body); }}; }
@@ -194,6 +196,7 @@ pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
     on!(on_toggle_test, |c, id| c.toggle_test(id as i64));
     on!(on_dept_pick, |c, d| c.pick_dept(d.as_str()));
     on!(on_clear_form, |c| c.clear_form());
+    on!(on_toggle_interp_global, |c| c.toggle_interp_global());
     on!(on_register_only, |c| c.register_with(Some(3)));
     on!(on_bp_print, |c| c.make_bill_with(true));
     on!(on_bp_pdf, |c| c.make_bill_with(false));
@@ -201,6 +204,7 @@ pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
     on!(on_bp_results, |c| { c.ui().set_bp_shown(false); let o = c.st.borrow_mut().order.take(); if let Some(o) = o { c.show_order(o); } });
     on!(on_test_query_edited, |c, _q| c.refresh_tests());
     on!(on_bill_changed, |c| c.refresh_bill());
+    on!(on_paid_edited, |c| { c.st.borrow_mut().paid_auto = false; c.refresh_bill(); });
     on!(on_register, |c| c.register());
     on!(on_value_edited, |c, i, t| c.value_edited(i as usize, t.as_str()));
     on!(on_save_draft, |c| { c.save_draft(true); });
@@ -282,7 +286,7 @@ pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
     on!(on_find_username, |c| c.find_username());
     on!(on_new_recovery_code, |c| c.ask_new_recovery());
     on!(on_rc_save_copy, |c| c.rc_save_copy());
-    on!(on_rc_done, |c| c.ui().set_rc_shown(false));
+    on!(on_rc_done, |c| { let ui = c.ui(); ui.set_rc_shown(false); if ui.get_rc_kind() == 1 { let actor = c.actor(); let _ = c.st.borrow_mut().store.backup_password_seen(&actor); ui.set_rc_kind(0); } });
     on!(on_ue_remove, |c| c.ue_remove());
     on!(on_confirm_yes_clicked, |c| c.confirm_yes());
     on!(on_confirm_no_clicked, |c| c.confirm_no());
@@ -330,6 +334,8 @@ pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
     on!(on_scan_edited, |c, t| c.scan_edited(t.as_str()));
     on!(on_scan_submit, |c| c.scan_submit());
     on!(on_scan_clear, |c| c.scan_clear());
+    on!(on_scan_phone, |c| c.scan_phone());
+    on!(on_scan_phone_stop, |c| c.scan_phone_stop());
     on!(on_open_patient, |c, id| { c.navigate(6); c.show_patient(id as i64); });
     on!(on_verdict_dismiss, |c| c.ui().set_verdict_kind(0));
     on!(on_ue_new, |c| c.ue_new());
@@ -345,6 +351,7 @@ pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
     on!(on_import_tests, |c| c.import_tests());
     on!(on_load_samples, |c| c.ask(Pending::DefaultTests, "Put the default tests back?", "The ready-made tests that come with LabDesk will be written again. If you changed one of them (its name, normal ranges, lines or price), your change is replaced by the original, and its price goes back to zero. Tests you added yourself are not touched.\n\nPlease type your own password to confirm.", "YES, RESET DEFAULT TESTS", true));
     on!(on_backup_now, |c| c.backup_now());
+    on!(on_reveal_backup_pw, |c| c.ask_reveal_backup_pw());
     on!(on_dismiss_toast, |c| c.hide_toast());
     on!(on_make_bill, |c| c.make_bill());
     on!(on_edit_patient, |c| c.edit_patient());
@@ -580,6 +587,23 @@ impl Ctl {
         self.st.borrow_mut().dept_sel = if d == "All" { String::new() } else { d.to_string() };
         self.refresh_tests();
     }
+    /// Values the AI read from the registration photo are saved into the new report as a draft (nobody has approved them).
+    fn apply_reg_values(&self, o: Order) -> Order {
+        let vals = std::mem::take(&mut self.st.borrow_mut().reg_values);
+        if vals.is_empty() { return o; }
+        let mut inputs = Vec::new();
+        for t in &o.tests { for v in vals.iter().filter(|v| v.order_test_id == t.test_id) {
+            if t.config.parameters.iter().any(|p| p.id == v.param_id) { inputs.push(ResultInput { order_test_id: t.id, parameter_id: v.param_id.clone(), value: v.value.clone(), comment: None, manual: false }); }
+        } }
+        if inputs.is_empty() { return o; }
+        let actor = self.actor();
+        let (prov, mode) = self.ai_last.borrow().clone();
+        let r = self.st.borrow_mut().store.save_results(&actor, o.id, o.version, &inputs, None);
+        match r {
+            Ok(n) => { let _ = self.st.borrow_mut().store.log_ai_fill(&actor, n.id, inputs.len(), &prov, &mode); n }
+            Err(_) => o,
+        }
+    }
     fn clear_form(&self) {
         let ui = self.ui();
         for s in [AppWindow::set_f_first as fn(&AppWindow, SharedString), AppWindow::set_f_last, AppWindow::set_f_age, AppWindow::set_f_phone, AppWindow::set_f_address, AppWindow::set_f_discount, AppWindow::set_f_paid, AppWindow::set_test_query, AppWindow::set_f_email, AppWindow::set_f_doctor] { s(&ui, "".into()); }
@@ -587,7 +611,7 @@ impl Ctl {
         for s in [AppWindow::set_err_first as fn(&AppWindow, SharedString), AppWindow::set_err_age, AppWindow::set_err_address, AppWindow::set_err_email, AppWindow::set_err_doctor, AppWindow::set_err_tests] { s(&ui, "".into()); }
         self.clear_link();
         self.doctor_edited("");
-        { let mut st = self.st.borrow_mut(); st.selected.clear(); st.dept_sel.clear(); }
+        { let mut st = self.st.borrow_mut(); st.selected.clear(); st.dept_sel.clear(); st.paid_auto = true; st.reg_values.clear(); }
         self.refresh_tests(); self.refresh_bill();
     }
     fn toggle_test(&self, id: i64) {
@@ -604,8 +628,10 @@ impl Ctl {
         let ui = self.ui();
         let sub = self.subtotal();
         let disc = fmt::parse_rupees(&ui.get_f_discount()).unwrap_or(0);
-        let paid = fmt::parse_rupees(&ui.get_f_paid()).unwrap_or(0);
         let total = (sub - disc).max(0);
+        // "Paid now" starts as the full bill, until somebody types their own amount
+        if self.st.borrow().paid_auto { ui.set_f_paid(if total > 0 { plain_rupees(total) } else { String::new() }.into()); }
+        let paid = fmt::parse_rupees(&ui.get_f_paid()).unwrap_or(0);
         ui.set_selected_count(self.st.borrow().selected.len() as i32);
         ui.set_bill_subtotal(fmt::rupees(sub).into());
         ui.set_bill_total(fmt::rupees(total).into());
@@ -665,7 +691,8 @@ impl Ctl {
                 ui.set_f_ref(0);
                 self.clear_link();
                 self.doctor_edited("");
-                self.st.borrow_mut().selected.clear();
+                { let mut st = self.st.borrow_mut(); st.selected.clear(); st.paid_auto = true; }
+                let o = self.apply_reg_values(o);
                 self.refresh_tests(); self.refresh_bill(); self.refresh_orders();
                 let action = force.unwrap_or_else(|| ui.get_after_save());
                 match action {
@@ -1228,7 +1255,7 @@ impl Ctl {
         let st = self.st.borrow();
         let (p, lh, sig, n) = match (|| -> labdesk_core::Result<_> { Ok((st.store.profile()?, st.store.asset("letterhead")?, st.store.asset("signature")?, st.store.tests()?.len())) })() { Ok(v) => v, Err(_) => return };
         ui.set_s_name(p.name.as_str().into()); ui.set_s_address(p.address.as_str().into()); ui.set_s_phone(p.phone.as_str().into()); ui.set_s_email(p.email.as_str().into());
-        ui.set_s_signatory(p.signatory.as_str().into()); ui.set_s_qualification(p.qualification.as_str().into()); ui.set_s_design(p.header_design as i32); ui.set_s_size(match p.text_size { ..=84 => 0, 85..=94 => 1, 95..=104 => 2, _ => 3 });
+        ui.set_s_signatory(p.signatory.as_str().into()); ui.set_s_qualification(p.qualification.as_str().into()); ui.set_s_design(p.header_design as i32); ui.set_s_flagstyle(p.flag_style.min(1) as i32); ui.set_s_approvedby(p.show_approved_by); ui.set_interp_global(p.interpretations_on); ui.set_s_interp_pct(p.interp_size.to_string().into()); ui.set_s_size(match p.text_size { ..=84 => 0, 85..=94 => 1, 95..=104 => 2, _ => 3 });
         let mm = |v: f32| if v.fract() == 0.0 { format!("{}", v as i32) } else { format!("{v}") };
         ui.set_s_top(mm(p.top_mm).into()); ui.set_s_bottom(mm(p.bottom_mm).into()); ui.set_s_left(mm(p.left_mm).into()); ui.set_s_right(mm(p.right_mm).into());
         ui.set_has_letterhead(lh.is_some()); ui.set_has_signature(sig.is_some());
@@ -1237,6 +1264,15 @@ impl Ctl {
         if let Some(i) = lh.as_deref().and_then(|b| thumbnail(b, 330, 470)) { ui.set_letterhead_img(i); }
         if let Some(i) = sig.as_deref().and_then(|b| thumbnail(b, 330, 120)) { ui.set_signature_img(i); }
         ui.set_test_count_text(if n == 0 { "No tests yet".to_string() } else { format!("{n} tests in your list") }.into());
+    }
+    /// The big switch in Settings > Tests: print the interpretation under every test, or none (a test can still opt out).
+    fn toggle_interp_global(&self) {
+        let actor = self.actor();
+        let mut p = match self.st.borrow().store.profile() { Ok(p) => p, Err(e) => return self.fail(e) };
+        p.interpretations_on = !p.interpretations_on;
+        let on = p.interpretations_on;
+        let result = self.st.borrow_mut().store.save_profile(&actor, &p);
+        match result { Ok(()) => { self.ui().set_interp_global(on); self.toast(if on { "Interpretations will print on every report" } else { "Interpretations are off, except for tests set to Always" }, false); } Err(e) => self.fail(e) }
     }
     fn save_settings(&self) {
         let ui = self.ui();
@@ -1249,7 +1285,7 @@ impl Ctl {
         };
         let existing = match self.st.borrow().store.profile() { Ok(p) => p, Err(e) => return self.fail(e) };
         let p = Profile { name: ui.get_s_name().into(), address: ui.get_s_address().into(), phone: ui.get_s_phone().into(), email: ui.get_s_email().into(),
-            signatory: ui.get_s_signatory().into(), qualification: ui.get_s_qualification().into(), top_mm: top, bottom_mm: bottom, left_mm: left, right_mm: right, text_size: [80u8, 90, 100, 110][ui.get_s_size().clamp(0, 3) as usize], ..existing };
+            signatory: ui.get_s_signatory().into(), qualification: ui.get_s_qualification().into(), top_mm: top, bottom_mm: bottom, left_mm: left, right_mm: right, text_size: [80u8, 90, 100, 110][ui.get_s_size().clamp(0, 3) as usize], flag_style: ui.get_s_flagstyle().clamp(0, 1) as u8, show_approved_by: ui.get_s_approvedby(), interp_size: ui.get_s_interp_pct().trim().parse::<u16>().map_or(100, |v| v.clamp(60, 180)), ..existing };
         let actor = self.actor();
         let result = self.st.borrow_mut().store.save_profile(&actor, &p);
         match result { Ok(()) => { self.toast("Saved", false); self.refresh_home(); } Err(e) => self.fail(e) }
@@ -1311,6 +1347,7 @@ impl Ctl {
         self.auto_backup();
         self.refresh_ai_flags();
         self.show_whats_new();
+        self.show_backup_password_once();
     }
     /// After an update, tell the lab what changed (once per version).
     fn show_whats_new(&self) {
@@ -1466,7 +1503,42 @@ impl Ctl {
         for f in [AppWindow::set_err_f_user, AppWindow::set_err_f_code, AppWindow::set_err_f_pass, AppWindow::set_err_f_pass2, AppWindow::set_err_login] { f(&ui, "".into()); }
         ui.set_f_user(ui.get_l_user()); ui.set_f_found("".into()); ui.set_auth_forgot(on);
     }
-    fn show_code(&self, code: &str) { let ui = self.ui(); ui.set_rc_code(code.into()); ui.set_rc_shown(true); }
+    fn show_code(&self, code: &str) {
+        let ui = self.ui();
+        ui.set_rc_kind(0);
+        ui.set_rc_title("Your recovery code".into());
+        ui.set_rc_lead("Write this down now. It is shown only once. If you ever forget your Admin password, this code lets you choose a new one on the sign-in screen.".into());
+        ui.set_rc_foot("Keep it away from this computer: on paper in a safe place, or on a USB drive. Anyone who has this code can take over an Admin account.".into());
+        ui.set_rc_code(code.into()); ui.set_rc_shown(true);
+    }
+    /// A new lab, or one upgraded from an older LabDesk, gets a made-up backup password: show it to an Admin once.
+    fn show_backup_password_once(&self) {
+        let (admin, pw) = { let st = self.st.borrow(); let a = st.user.as_ref().is_some_and(|u| u.role == Role::Admin); (a, if a && st.store.backup_password_unseen() { st.store.backup_password(&Actor::new("LabDesk", Role::Admin)).ok() } else { None }) };
+        let Some(pw) = pw.filter(|_| admin) else { return };
+        let ui = self.ui();
+        ui.set_rc_kind(1);
+        ui.set_rc_title("Your backup password".into());
+        ui.set_rc_lead("LabDesk now locks the lab data and every backup. Backups need this password to be opened, for example when this computer is replaced. Write it down now.".into());
+        ui.set_rc_foot("Keep it on paper in a safe place away from this computer, or on a USB drive. Without it a backup cannot be restored, and nobody can recover it for you. You can see it again, or choose your own, in Settings > Data & backup.".into());
+        ui.set_rc_code(pw.into()); ui.set_rc_shown(true);
+    }
+    /// Settings > Data & backup > SHOW: asks for the account password (and the authenticator code when it is on), then shows it.
+    fn ask_reveal_backup_pw(&self) {
+        let my = self.my_id();
+        let two = self.st.borrow().store.totp_enabled(my).unwrap_or(false);
+        self.ask(Pending::RevealBackupPw, "Show the backup password?", "The backup password opens every backup. Make sure nobody is looking at the screen.\n\nPlease type your own password to continue.", "SHOW IT", true);
+        if two { let ui = self.ui(); ui.set_confirm_extra_label("6-digit code from your authenticator app".into()); ui.set_confirm_extra_secret(true); }
+    }
+    fn show_backup_password(&self) {
+        let pw = { let st = self.st.borrow(); st.store.backup_password(&self.actor()).ok() };
+        let Some(pw) = pw else { return };
+        let ui = self.ui();
+        ui.set_rc_kind(1);
+        ui.set_rc_title("Your backup password".into());
+        ui.set_rc_lead("Backups need this password to be opened, for example when this computer is replaced.".into());
+        ui.set_rc_foot("Keep it on paper in a safe place away from this computer, or on a USB drive. Without it a backup cannot be restored, and nobody can recover it for you.".into());
+        ui.set_rc_code(pw.into()); ui.set_rc_shown(true);
+    }
     fn ask_new_recovery(&self) {
         self.ask(Pending::NewRecovery, "Make a new recovery code?", "The old recovery code will stop working. You will see the new one once, so have a pen or a USB drive ready.\n\nPlease type your own password to confirm.", "YES, MAKE A NEW CODE", true);
     }
@@ -1479,8 +1551,9 @@ impl Ctl {
         let ui = self.ui();
         let code = ui.get_rc_code().to_string();
         let lab = self.st.borrow().store.profile().map(|p| p.name).unwrap_or_default();
-        let Some(path) = rfd::FileDialog::new().set_title("Save the recovery code (best on a USB drive)").set_file_name("LabDesk-recovery-code.txt").save_file() else { return };
-        let text = format!("LabDesk recovery code{}\r\n\r\n{code}\r\n\r\nKeep this paper or file away from the lab computer.\r\nIf an Admin forgets their password: on the sign-in screen press \"Forgot your password?\", type the Admin username, this code and a new password.\r\nAnyone who has this code can take over an Admin account.\r\n", if lab.is_empty() { String::new() } else { format!(" for {lab}") });
+        let backup = ui.get_rc_kind() == 1;
+        let Some(path) = rfd::FileDialog::new().set_title(if backup { "Save the backup password (best on a USB drive)" } else { "Save the recovery code (best on a USB drive)" }).set_file_name(if backup { "LabDesk-backup-password.txt" } else { "LabDesk-recovery-code.txt" }).save_file() else { return };
+        let text = if backup { format!("LabDesk backup password{}\r\n\r\n{code}\r\n\r\nKeep this paper or file away from the lab computer.\r\nEvery LabDesk backup is locked with this password. Without it a backup cannot be restored.\r\n", if lab.is_empty() { String::new() } else { format!(" for {lab}") }) } else { format!("LabDesk recovery code{}\r\n\r\n{code}\r\n\r\nKeep this paper or file away from the lab computer.\r\nIf an Admin forgets their password: on the sign-in screen press \"Forgot your password?\", type the Admin username, this code and a new password.\r\nAnyone who has this code can take over an Admin account.\r\n", if lab.is_empty() { String::new() } else { format!(" for {lab}") }) };
         match std::fs::write(&path, text) { Ok(()) => self.toast("A copy of the code was saved", false), Err(e) => self.toast(&format!("Could not save the file: {e}"), true) }
     }
     /// The recovery code alone shows the Admin username, and fills it in for the next step.
@@ -1619,13 +1692,20 @@ impl Ctl {
         let extra = ui.get_confirm_extra().to_string();
         if matches!(what, Pending::DeleteOrder(_)) && extra.trim().chars().count() < 3 { ui.set_err_confirm_extra("Please write a short reason, for example: entered twice".into()); return; }
         if matches!(what, Pending::Hold(_) | Pending::Reject(_)) && extra.trim().chars().count() < 3 { ui.set_err_confirm_extra("Please write a short reason, for example: waiting for a repeat sample".into()); return; }
-        if ui.get_confirm_extra_secret() && extra.is_empty() { ui.set_err_confirm_extra("Please type the backup password".into()); return; }
+        if what == Pending::RevealBackupPw {
+            if ui.get_confirm_extra_label().len() > 0 && extra.trim().is_empty() { ui.set_err_confirm_extra("Please type the 6-digit code from your authenticator app".into()); return; }
+        } else if ui.get_confirm_extra_secret() && extra.is_empty() { ui.set_err_confirm_extra("Please type the backup password".into()); return; }
         if ui.get_confirm_needs_password() {
             let pw = ui.get_confirm_pass().to_string();
             if pw.is_empty() { ui.set_err_confirm("Please type your password".into()); return; }
             let my = self.my_id();
             let ok = self.st.borrow_mut().store.confirm_password(my, &pw);
             if let Err(e) = ok { ui.set_confirm_pass("".into()); ui.set_err_confirm(friendly(&e).into()); return; }
+        }
+        if what == Pending::RevealBackupPw && !extra.trim().is_empty() {
+            let my = self.my_id();
+            let r = self.st.borrow_mut().store.totp_check(my, &extra, security::now_secs());
+            if let Err(e) = r { ui.set_confirm_extra("".into()); ui.set_err_confirm_extra(friendly(&e).into()); return; }
         }
         self.confirm_close();
         match what {
@@ -1641,6 +1721,7 @@ impl Ctl {
             Pending::Hold(id) => self.review_apply(id, "Hold", extra.trim()),
             Pending::Reject(id) => self.review_apply(id, "Rejected", extra.trim()),
             Pending::ResetTotp(id) => self.totp_reset_for(id),
+            Pending::RevealBackupPw => self.show_backup_password(),
         }
     }
     fn ue_delete(&self, id: i64) {
@@ -1940,7 +2021,7 @@ impl Ctl {
         ui.set_te_color(c.sample_color.as_str().into()); ui.set_te_suffix(c.barcode_suffix.as_str().into());
         ui.set_te_labid(if c.labdesk_id.is_empty() { c.extra.get("source_id").and_then(|v| v.as_str()).unwrap_or("") } else { c.labdesk_id.as_str() }.into());
         ui.set_te_lmp(c.lmp_required); ui.set_te_idreq(c.id_required); ui.set_te_consent(c.consent_form); ui.set_te_species(c.species);
-        ui.set_te_showinterp(c.show_interpretation); ui.set_te_billing(c.only_billing); ui.set_te_nextpage(c.start_next_page); ui.set_te_precol(c.pre_collection.as_str().into());
+        ui.set_te_interp(if c.hide_interpretation { 2 } else if c.show_interpretation { 1 } else { 0 }); ui.set_te_interp_pct(if c.interp_size == 0 { String::new() } else { c.interp_size.to_string() }.into()); ui.set_te_billing(c.only_billing); ui.set_te_nextpage(c.start_next_page); ui.set_te_precol(c.pre_collection.as_str().into());
         ui.set_te_copy_q("".into());
         self.st.borrow().copy_model.set_vec(vec![]);
         { let mut st = self.st.borrow_mut(); st.tp = c.parameters.clone(); st.sel = vec![false; c.parameters.len()]; st.interp_plain = labdesk_core::report::strip_html(&c.interpretation); st.te_cfg = c.clone(); }
@@ -2060,7 +2141,7 @@ impl Ctl {
         cfg.test_type = ui.get_te_type().to_string(); cfg.sample_color = ui.get_te_color().trim().to_string(); cfg.barcode_suffix = ui.get_te_suffix().trim().to_string();
         cfg.labdesk_id = ui.get_te_labid().trim().to_string();
         cfg.lmp_required = ui.get_te_lmp(); cfg.id_required = ui.get_te_idreq(); cfg.consent_form = ui.get_te_consent(); cfg.species = ui.get_te_species();
-        cfg.show_interpretation = ui.get_te_showinterp(); cfg.only_billing = ui.get_te_billing(); cfg.start_next_page = ui.get_te_nextpage();
+        cfg.interp_size = ui.get_te_interp_pct().trim().parse::<u16>().map_or(0, |v| v.clamp(60, 180)); cfg.show_interpretation = ui.get_te_interp() == 1; cfg.hide_interpretation = ui.get_te_interp() == 2; cfg.only_billing = ui.get_te_billing(); cfg.start_next_page = ui.get_te_nextpage();
         Some(TestDef { id: base.as_ref().map_or(0, |b| b.id), code, name, department: dept, sample: ui.get_te_sample().trim().to_string(), price_paise: price.unwrap_or(0), disabled: ui.get_te_state() == 1, config: cfg })
     }
     fn te_save(&self) {
@@ -2266,7 +2347,7 @@ impl Ctl {
         if !st.user.as_ref().is_some_and(|u| u.role == Role::Admin) { return; }
         if let Ok(cfg) = st.store.backup_settings() {
             ui.set_bk_folder(cfg.folder.as_str().into()); ui.set_bk_cloud(cfg.cloud_folder.as_str().into());
-            ui.set_bk_encrypt(cfg.encrypt as i32); ui.set_bk_password(cfg.password.as_str().into());
+            ui.set_bk_encrypt(1); ui.set_bk_password("".into()); ui.set_bk_pw_set(!cfg.password.is_empty());
         }
         ui.set_bk_last(match st.store.last_backup() { Ok(Some(t)) => format!("Last backup: {}", fmt::when(&t)), _ => "No backup has been made yet.".to_string() }.into());
         let rows = st.store.deleted_orders().unwrap_or_default().into_iter().map(|d| DeletedRow { id: d.id as i32, name: d.patient_name.as_str().into(), code: d.patient_code.as_str().into(),
@@ -2286,7 +2367,7 @@ impl Ctl {
         let ui = self.ui();
         ui.set_err_bk_password("".into());
         let keep = self.st.borrow().store.backup_settings().map(|c| c.keep).unwrap_or(30);
-        let cfg = BackupSettings { folder: ui.get_bk_folder().into(), cloud_folder: ui.get_bk_cloud().into(), encrypt: ui.get_bk_encrypt() == 1, password: ui.get_bk_password().into(), keep };
+        let cfg = BackupSettings { folder: ui.get_bk_folder().into(), cloud_folder: ui.get_bk_cloud().into(), encrypt: true, password: ui.get_bk_password().into(), keep };
         let actor = self.actor();
         let result = self.st.borrow_mut().store.save_backup_settings(&actor, &cfg);
         match result {
@@ -2606,6 +2687,33 @@ impl Ctl {
         }
     }
 
+    /// The modern way: a phone photographs the printed report; LabDesk reads the QR code from the photo.
+    pub fn scan_phone(&self) {
+        let ui = self.ui();
+        match crate::phone::start_session() {
+            Ok(url) => {
+                let link = format!("{url}/scan");
+                if let Some(q) = photo::qr_image(&link) { ui.set_sc_qr(q); }
+                ui.set_sc_url(link.into()); ui.set_sc_qr_on(true);
+                let me = self.me.borrow().clone();
+                self.sc_timer.start(TimerMode::Repeated, Duration::from_millis(700), move || { if let Some(c) = me.upgrade() { c.scan_phone_poll(); } });
+            }
+            Err(e) => self.toast(&e, true),
+        }
+    }
+    pub fn scan_phone_stop(&self) {
+        self.sc_timer.stop(); crate::phone::global().close();
+        let ui = self.ui(); ui.set_sc_qr_on(false);
+    }
+    fn scan_phone_poll(&self) {
+        if !crate::phone::global().is_open() { self.scan_phone_stop(); return; }
+        for jpeg in crate::phone::global().take_reports() {
+            match labdesk_core::photos::qr_read(&jpeg) {
+                Some(text) => { self.ui().set_scan_input(text.into()); self.scan_submit(); self.toast("Photo received from the phone", false); }
+                None => self.toast("The phone sent a photo, but no QR code could be read in it. Take it again: closer, sharp, with the whole square code in the picture.", true),
+            }
+        }
+    }
     pub fn scan_clear(&self) {
         let ui = self.ui();
         ui.set_scan_input("".into());
@@ -2965,3 +3073,6 @@ impl Ctl {
         }
     }
 }
+
+/// 150 or 150.50, the way the "Paid now" box wants it.
+fn plain_rupees(paise: i64) -> String { if paise % 100 == 0 { format!("{}", paise / 100) } else { format!("{}.{:02}", paise / 100, paise % 100) } }

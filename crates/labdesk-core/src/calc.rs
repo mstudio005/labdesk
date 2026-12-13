@@ -140,7 +140,58 @@ pub fn range_for(p: &Parameter, patient: &Patient) -> Parameter {
             && days >= r.age_min_days.unwrap_or(0.0) && days <= r.age_max_days.unwrap_or(f64::INFINITY)
     });
     if let Some(r) = hit { apply(&mut out, r); }
+    // Imported or typed-in ranges are often only text ("0.3 - 1.2", "Up to 40", "Male: 13-17"): read the limits from it
+    if out.low.is_none() && out.high.is_none() && out.is_numeric() && !out.range_text.trim().is_empty() {
+        let (lo, hi, lx, hx) = limits_from_text(&out.range_text, &patient.gender, days);
+        out.low = lo; out.high = hi; out.low_exclusive = lx; out.high_exclusive = hx;
+    }
     out
+}
+
+/// (low, high, low is exclusive, high is exclusive) read from a printed range. Understands "a - b", "a to b", "< b", "<= b",
+/// "up to b", "> a", ">= a", and lines for a group ("Male: 13 - 17", "Female: 12 - 15", "Children: ..."): the line for the patient wins.
+pub fn limits_from_text(text: &str, gender: &str, age_days: f64) -> (Option<f64>, Option<f64>, bool, bool) {
+    let lines: Vec<&str> = text.split(['\n', ';']).map(str::trim).filter(|l| !l.is_empty()).collect();
+    let mut general: Option<&str> = None;
+    let mut specific: Option<&str> = None;
+    for l in &lines {
+        let low = l.to_lowercase();
+        let label = low.split(':').next().unwrap_or("");
+        let has_label = low.contains(':') && label.chars().any(|c| c.is_alphabetic());
+        if !has_label { if general.is_none() { general = Some(l); } continue; }
+        let ours = (label.contains("female") && gender == "Female")
+            || (label.contains("male") && !label.contains("female") && gender == "Male")
+            || ((label.contains("child") || label.contains("infant") || label.contains("newborn")) && age_days < 6574.5)
+            || ((label.contains("adult") || label.contains("both") || label.contains("all")) && age_days >= 6574.5);
+        if ours && specific.is_none() { specific = Some(l.split_once(':').map_or(*l, |x| x.1)); }
+    }
+    let chosen = match specific.or(general) { Some(c) => c.to_string(), None => return (None, None, false, false) };
+    // cut out words in brackets and normalise the dashes
+    let mut t = String::new(); let mut depth = 0;
+    for c in chosen.chars() { match c { '(' | '[' => depth += 1, ')' | ']' => depth = (depth - 1).max(0), _ if depth == 0 => t.push(c), _ => {} } }
+    let t = t.replace(['–', '—', '~'], "-").replace('≤', "<=").replace('≥', ">=").to_lowercase();
+    let mut nums: Vec<(f64, usize)> = Vec::new();
+    let b: Vec<char> = t.chars().collect();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_digit() || (b[i] == '.' && b.get(i + 1).is_some_and(|c| c.is_ascii_digit())) {
+            let st = i;
+            while i < b.len() && (b[i].is_ascii_digit() || b[i] == '.' || (b[i] == ',' && b.get(i + 1).is_some_and(|c| c.is_ascii_digit()) && i > st)) { i += 1; }
+            let raw: String = b[st..i].iter().filter(|c| **c != ',').collect();
+            if let Ok(n) = raw.parse::<f64>() { nums.push((n, st)); }
+        } else { i += 1; }
+    }
+    if nums.is_empty() { return (None, None, false, false); }
+    let upper = t.contains('<') || t.contains("up to") || t.contains("upto") || t.contains("less than") || t.contains("below") || t.contains("not more") || t.contains("max");
+    let lower = t.contains('>') || t.contains("more than") || t.contains("above") || t.contains("greater") || t.contains("at least") || t.contains("min");
+    let strict = |sym: &str, words: &[&str]| t.contains(sym) && !t.contains(&format!("{sym}=")) || words.iter().any(|w| t.contains(w));
+    if nums.len() >= 2 && !upper && !lower {
+        let (a, z) = (nums[0].0, nums[1].0);
+        return if a <= z { (Some(a), Some(z), false, false) } else { (None, None, false, false) };
+    }
+    if upper && !lower { return (None, Some(nums[0].0), false, strict("<", &["less than", "below"])); }
+    if lower && !upper { return (Some(nums[0].0), None, strict(">", &["more than", "above", "greater"]), false); }
+    (None, None, false, false)
 }
 
 /// "" (normal / not applicable), "L", "H", "Critical", or "A" (a dropdown choice the lab marked to be highlighted).
@@ -215,4 +266,26 @@ pub fn calculate_results(params: &[Parameter], results: &[ResultRow]) -> Vec<Res
         }
     }
     next
+}
+
+#[cfg(test)]
+mod text_range_tests {
+    use super::*;
+    #[test]
+    fn limits_are_read_from_printed_ranges() {
+        assert_eq!(limits_from_text("0.3 - 1.2", "Male", 9000.0), (Some(0.3), Some(1.2), false, false));
+        assert_eq!(limits_from_text("Up to 40 U/L", "Male", 9000.0), (None, Some(40.0), false, false));
+        assert_eq!(limits_from_text("< 35", "Female", 9000.0), (None, Some(35.0), false, true));
+        assert_eq!(limits_from_text(">= 5", "Female", 9000.0), (Some(5.0), None, false, false));
+        assert_eq!(limits_from_text("Male: 13 - 17\nFemale: 12 - 15", "Female", 9000.0), (Some(12.0), Some(15.0), false, false));
+        assert_eq!(limits_from_text("Male: 13 – 17\nFemale: 12 – 15", "Male", 9000.0), (Some(13.0), Some(17.0), false, false));
+        assert_eq!(limits_from_text("Negative", "Male", 9000.0), (None, None, false, false));
+    }
+    #[test]
+    fn a_result_with_only_a_text_range_is_still_flagged() {
+        let p: Parameter = serde_json::from_str(r#"{"id":"a","name":"SGPT","field":"Numeric","range_text":"Up to 40"}"#).unwrap();
+        let pat = Patient { id: 1, patient_code: "1".into(), designation: "MR.".into(), first_name: "A".into(), last_name: "B".into(), age: 30.0, age_type: "Year".into(), gender: "Male".into(), phone: "".into(), email: "".into(), address: "".into() };
+        assert_eq!(flag_for(&p, "75", &pat), "H");
+        assert_eq!(flag_for(&p, "30", &pat), "");
+    }
 }

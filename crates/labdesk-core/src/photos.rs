@@ -70,3 +70,23 @@ pub fn qr_modules(text: &str) -> Option<(usize, Vec<bool>)> {
     let n = code.width();
     Some((n, code.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect()))
 }
+
+/// Read the text of the first QR code found in a photo (a phone picture of a printed report). Tries a few sizes,
+/// because a code that is small in a big photo is read best after the photo is made smaller, and the other way round.
+pub fn qr_read(jpeg: &[u8]) -> Option<String> {
+    let img = image::load_from_memory(jpeg).ok()?.to_luma8();
+    let (w, h) = (img.width(), img.height());
+    let mut sizes = vec![0u32, 2400, 1600, 1100, 800];
+    sizes.retain(|m| *m == 0 || *m < w.max(h));
+    for m in sizes {
+        let pic = if m == 0 { img.clone() } else {
+            let sc = m as f32 / w.max(h) as f32;
+            image::imageops::resize(&img, ((w as f32 * sc) as u32).max(1), ((h as f32 * sc) as u32).max(1), image::imageops::FilterType::Triangle)
+        };
+        let mut prep = rqrr::PreparedImage::prepare(pic);
+        for g in prep.detect_grids() {
+            if let Ok((_, text)) = g.decode() { if !text.trim().is_empty() { return Some(text); } }
+        }
+    }
+    None
+}

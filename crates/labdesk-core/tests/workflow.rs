@@ -141,7 +141,7 @@ fn database_refuses_edits_to_delivered_results_even_with_raw_sql() {
     let o = s.register(&reception(), new_order(&s, &["FBS"], 0)).unwrap();
     let o = s.save_results(&tech(), o.id, o.version, &[input(&o, "Fasting Blood Sugar", "glu", "90")], None).unwrap();
     let o = s.approve(&pathologist(), o.id, o.version, None).unwrap();
-    let c = rusqlite::Connection::open(&path).unwrap();
+    let c = raw_open(&path);
     // before delivery a raw edit is possible; after delivery it is not
     assert!(c.execute("UPDATE results SET comment='ok'", []).is_ok());
     s.mark_delivered(&reception(), o.id, o.version).unwrap();
@@ -172,13 +172,15 @@ fn db_triggers_and_file_persistence_and_backup() {
         let bk = dir.path().join("backup.db");
         s.backup_to(&bk).unwrap();
         assert!(s.backup_to(&bk).is_err()); // never overwrite an existing backup
+        // the copy is locked with the same key, so it opens where that key is
+        std::fs::copy(labdesk_core::keystore::key_path(&path), labdesk_core::keystore::key_path(&bk)).unwrap();
         assert!(Store::open(&bk).unwrap().order(id).is_ok());
     }
     // reopen: data is still there
     let s = Store::open(&path).unwrap();
     assert_eq!(s.order(id).unwrap().patient.first_name, "Ali");
     // audit rows cannot be edited or deleted, even with raw SQL
-    let c = rusqlite::Connection::open(&path).unwrap();
+    let c = raw_open(&path);
     assert!(c.execute("UPDATE audit SET actor='x'", []).is_err());
     assert!(c.execute("DELETE FROM audit", []).is_err());
 }
@@ -193,4 +195,12 @@ fn catalogue_import_is_atomic_and_validated() {
     assert!(matches!(s.import_catalogue(&reception(), CATALOGUE), Err(Error::Forbidden(_))));
     assert_eq!(s.import_catalogue(&admin(), CATALOGUE).unwrap(), 2); // re-import updates, no duplicates
     assert_eq!(s.tests().unwrap().len(), 2);
+}
+
+/// A second connection to the locked file, like another program that has the key would have.
+fn raw_open(path: &std::path::Path) -> rusqlite::Connection {
+    let c = rusqlite::Connection::open(path).unwrap();
+    let key = labdesk_core::keystore::load_or_create(path, false).unwrap();
+    c.execute_batch(&format!("PRAGMA key = \"x'{}'\";", key.iter().map(|b| format!("{b:02x}")).collect::<String>())).unwrap();
+    c
 }

@@ -26,8 +26,10 @@ You can expect a first reply within 7 days. We will tell you when it is fixed an
 
 ## Good to know
 
-- LabDesk stores everything in one local file. Anyone with full access to the computer and its Windows account can read that file. Use a Windows password and disk encryption.
-- A locked backup cannot be opened without its password. That is by design.
+- LabDesk stores everything in one local file, **encrypted with AES-256 (SQLCipher)**. The key is made on the computer and wrapped by Windows (DPAPI), so only that Windows user on that computer can open the file. Copying `lab.db` to another computer or a USB stick gives nothing readable. Someone who is signed in to that Windows account can still run LabDesk, which has its own sign-in. Use a Windows password and BitLocker (full-disk encryption).
+- **Every backup is encrypted** with the backup password (ChaCha20-Poly1305, PBKDF2-SHA256 with 600,000 rounds). Nobody can open one without the password, not even the developer. That is by design.
+- Report PDFs that a person saves or prints are normal files in Documents\LabDesk\Reports. They are meant to be handed out, so they are not encrypted.
+- Data files from before encryption are converted on the first start of the new version and the open copy is overwritten with zeros and deleted (on an SSD this is best effort; BitLocker covers deleted data).
 
 ## Please do not
 

@@ -14,7 +14,7 @@ pub struct SecState {
     pub fails: u32,
 }
 
-fn now_secs() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) }
+pub(super) fn now_secs() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) }
 
 /// Groups of four letters are easier to type by hand.
 fn grouped(secret: &str) -> String { secret.as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).to_string()).collect::<Vec<_>>().join(" ") }

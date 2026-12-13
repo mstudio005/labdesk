@@ -427,6 +427,8 @@ Generated from `Cargo.lock` with `cargo metadata`. Regenerate it when dependenci
 | [roxmltree](https://crates.io/crates/roxmltree) | 0.21.1 | MIT OR Apache-2.0 |
 | [rspolib](https://crates.io/crates/rspolib) | 0.1.2 | MIT |
 | [rusqlite](https://crates.io/crates/rusqlite) | 0.37.0 | MIT |
+| [SQLCipher](https://www.zetetic.net/sqlcipher/) (built into the program through libsqlite3-sys) | 4.x | BSD-3-Clause (Zetetic LLC) |
+| [OpenSSL](https://www.openssl.org/) (built in through openssl-src; AES and SHA for SQLCipher) | 3.x | Apache-2.0 |
 | [rustc-hash](https://crates.io/crates/rustc-hash) | 1.1.0 | Apache-2.0/MIT |
 | [rustc-hash](https://crates.io/crates/rustc-hash) | 2.1.3 | Apache-2.0 OR MIT |
 | [rustc_version](https://crates.io/crates/rustc_version) | 0.4.1 | MIT OR Apache-2.0 |

@@ -47,6 +47,7 @@ const INK: Color = (20, 19, 15);
 const MUTED: Color = (110, 106, 98);
 const RULE: Color = (150, 146, 138);
 const RED: Color = (170, 30, 30);
+const BLUE: Color = (24, 84, 168);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Align { Left, Center, Right }
@@ -211,7 +212,8 @@ fn rows_for(t: &OrderTest, patient: &Patient) -> Vec<Row> {
         if p.field == "Rich Text" { continue; }
         if p.field == "Title" { out.push(Row { name: p.name.clone(), value: String::new(), flag: String::new(), unit: String::new(), range: String::new(), title: true }); continue; }
         let Some(r) = t.results.iter().find(|r| r.parameter_id == p.id).filter(|r| !r.value.trim().is_empty()) else { continue };
-        let flag = if r.flag.is_empty() && p.is_flagged_choice(&r.value) { "A".to_string() } else { r.flag.clone() };
+        // a result saved before its range could be read has no flag stored: work it out again from the saved test settings
+        let flag = if r.flag.is_empty() { crate::calc::flag_for(p, &r.value, patient).to_string() } else { r.flag.clone() };
         out.push(Row { name: p.name.clone(), value: r.value.clone(), flag, unit: p.unit.clone(), range: result_range(p, r.range_text.as_deref(), patient), title: false });
     }
     // drop section titles that have nothing under them
@@ -293,17 +295,19 @@ fn make_layout<'a>(input: &ReportInput<'a>) -> (Layout<'a>, f32) {
 fn build(input: &ReportInput) -> Result<(Vec<Vec<Op>>, String)> {
     let base = (input.profile.text_size.clamp(70, 120) as f32) / 100.0;
     let first = build_at(input, base)?;
-    if first.0.len() != 2 || first.0[1].len() > 26 { return Ok(first); }
-    for step in [0.95f32, 0.90, 0.85, 0.80] {
+    if !first.2 { return Ok((first.0, first.1)); }
+    // only the closing block (signature) would land alone on an extra page: make everything a little smaller until it fits
+    for step in [0.96f32, 0.92, 0.88, 0.84, 0.80, 0.76, 0.72] {
         let k = base * step;
-        if k < 0.68 { break; }
+        if k < 0.62 { break; }
         let t = build_at(input, k)?;
-        if t.0.len() == 1 { return Ok(t); }
+        if !t.2 { return Ok((t.0, t.1)); }
     }
-    Ok(first)
+    Ok((first.0, first.1))
 }
 
-fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String)> {
+/// The third value is true when the closing block (end line, signature) had to start a new page of its own.
+fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String, bool)> {
     let (o, p) = (input.order, input.profile);
     let (mut l, bottom_margin) = make_layout(input);
     let (left, right, cw) = (l.left, l.right, l.cw());
@@ -344,7 +348,7 @@ fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String)> {
             if graphs.is_some() { h = h.max(3.0 * 92.0 * k + 2.0 * 22.0 * k + 60.0); }
             let note = t.config.comment.trim();
             if !note.is_empty() { h += 11.0 * (l.m.wrap(&format!("Note: {note}"), cw - 8.0, 8.5, false).len() as f32) + 4.0; }
-            if t.config.show_interpretation { let i = strip_html(&t.config.interpretation); let i = i.trim(); if !i.is_empty() { h += 13.0 + 11.0 * i.lines().map(|p| l.m.wrap(p.trim(), cw - 8.0, 8.8, false).len().max(1) as f32).sum::<f32>(); } }
+            if interp_on(p, &t.config) { let i = html_to_interp(&t.config.interpretation); if !i.trim().is_empty() { h += interp_height(&l.m, &parse_interp(&i), cw, interp_scale(p, &t.config) * k.min(1.0)); } }
             h
         };
         let fresh_room = l.bottom - l.top - if l.header == Header::Text { 70.0 } else { 0.0 };
@@ -400,7 +404,7 @@ fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String)> {
             let y0 = l.y + 12.0 * k;
             let big = graphs.is_some() && matches!(r.name.as_str(), "WBC" | "RBC" | "HGB" | "PLT");
             for (i, s) in name_lines.iter().enumerate() { l.text(left + 4.0, y0 + i as f32 * lh, s.clone(), if big { 10.5 * k } else { 9.5 * k }, big, INK, Align::Left); }
-            let color = if r.flag == "Critical" { RED } else { INK };
+            let color = match r.flag.as_str() { "Critical" => RED, "H" if p.flag_style == 0 => RED, "L" if p.flag_style == 0 => BLUE, _ => INK };
             for (i, s) in val_lines.iter().enumerate() { l.text(left + cols[1] + 4.0, y0 + i as f32 * lh, s.clone(), 9.5 * k, flagged, color, Align::Left); }
             if flagged && r.flag != "A" {
                 let w = l.m.width(&val_lines[0], 9.5 * k, true);
@@ -422,20 +426,9 @@ fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String)> {
                 l.y += 11.0;
             }
         }
-        let interp = if t.config.show_interpretation { strip_html(&t.config.interpretation).trim().to_string() } else { String::new() };
-        if !interp.is_empty() {
-            l.need(26.0);
-            let y = l.y + 12.0;
-            l.text(left + 4.0, y, "Interpretation:", 9.0, true, INK, Align::Left);
-            l.y += 13.0;
-            for para in interp.lines() {
-                for line in l.m.wrap(para.trim(), cw - 8.0, 8.8, false) {
-                    l.need(14.0);
-                    let y = l.y + 11.0;
-                    l.text(left + 4.0, y, line, 8.8, false, INK, Align::Left);
-                    l.y += 11.0;
-                }
-            }
+        if interp_on(p, &t.config) {
+            let text = html_to_interp(&t.config.interpretation);
+            if !text.trim().is_empty() { draw_interp(&mut l, &parse_interp(&text), left, tr.max(right), cw, interp_scale(p, &t.config) * k.min(1.0)); }
         }
         l.y += 14.0 * k;
         printed_any = true;
@@ -456,20 +449,22 @@ fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String)> {
     // ---- end of report + signature ----
     let sig_dims = input.signature.and_then(|b| image::ImageReader::new(std::io::Cursor::new(b)).with_guessed_format().ok()?.into_dimensions().ok());
     let (sw, sh) = sig_dims.map_or((0.0, 0.0), |(w, h)| { let k = (120.0 / w as f32).min(46.0 / h as f32); (w as f32 * k, h as f32 * k) });
-    l.need(30.0 + sh.max(24.0) + 40.0);
-    if !p.ending_line.trim().is_empty() {
-        let y = l.y + 10.0;
-        l.text((left + right) / 2.0, y, p.ending_line.clone(), 8.5, false, MUTED, Align::Center);
-        l.y += 22.0;
-    }
+    // The closing block sits at the BOTTOM of the last page, just above the footer line: the end-of-report line last,
+    // the signature above it. It asks for room as one piece, so it never ends up alone on a page of its own unless it must.
+    let has_end = !p.ending_line.trim().is_empty();
+    let end_h = if has_end { 20.0 } else { 0.0 };
     let verified: Vec<String> = { let mut v: Vec<String> = approved.iter().filter_map(|t| t.approved_by_name.clone()).collect(); v.sort(); v.dedup(); v };
-    let sy = l.y;
-    if !verified.is_empty() { l.text(left, sy + 12.0, format!("Approved by: {}", verified.join(", ")), 8.0, false, MUTED, Align::Left); }
+    let block_h = sh.max(26.0) + 30.0;
+    let spilled = l.need(end_h + block_h + 6.0);
+    if spilled { l.y = l.top; }
+    let sy = l.bottom - end_h - block_h;
+    if p.show_approved_by && !verified.is_empty() { l.text(left, sy + 12.0, format!("Approved by: {}", verified.join(", ")), 8.0, false, MUTED, Align::Left); }
     let sig_y = sy + sh.max(26.0);
     if sh > 0.0 { l.ops().push(Op::Sig { x: right - sw, y: sy, w: sw, h: sh }); }
     if !p.signatory.trim().is_empty() { l.text(right, sig_y + 12.0, p.signatory.clone(), 10.0, true, INK, Align::Right); }
     if !p.qualification.trim().is_empty() { l.text(right, sig_y + 24.0, p.qualification.clone(), 8.5, false, MUTED, Align::Right); }
-    l.y = sig_y + 30.0;
+    if has_end { let y = l.bottom - 4.0; l.text((left + right) / 2.0, y, p.ending_line.clone(), 8.5, false, MUTED, Align::Center); }
+    l.y = l.bottom;
 
     // ---- footer on every page ----
     let total = l.pages.len();
@@ -480,11 +475,11 @@ fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String)> {
         page.push(Op::Text { x: left, y: fy, s: foot.clone(), size: 7.5, bold: false, color: MUTED, align: Align::Left });
         page.push(Op::Text { x: right, y: fy, s: format!("Page {} of {}", i + 1, total), size: 7.5, bold: false, color: MUTED, align: Align::Right });
     }
-    Ok((l.pages, code))
+    Ok((l.pages, code, spilled))
 }
 /// The report at exactly this text size (1.0 = normal), without the automatic shrinking. Used by tests and previews.
 pub fn render_at_scale(input: &ReportInput, k: f32) -> Result<Rendered> {
-    let (pages, code) = build_at(input, k)?;
+    let (pages, code, _) = build_at(input, k)?;
     render_pages(input, pages, code, format!("Report {}", input.order.patient.patient_code))
 }
 /// 1234567 paise -> "₹12,345.67" (Indian digit grouping; whole rupees drop the decimals).
@@ -1084,6 +1079,184 @@ pub fn preview_order(def: &TestDef) -> Order {
 }
 
 /// Plain text from the HTML kept in imported comments and interpretations.
+/// Does this test print its interpretation? The lab-wide switch turns it on for every test that has one; a test can opt out.
+pub fn interp_on(p: &Profile, c: &TestConfig) -> bool { (p.interpretations_on || c.show_interpretation) && !c.hide_interpretation }
+
+/// One piece of an interpretation. Plain text is enough: `# Heading`, `- bullet` (or `1. item`), and lines with `|` between
+/// columns make a table; everything else is a paragraph.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Blk { Head(String), Para(String), Bullet(String, String), Table(Vec<Vec<String>>) }
+
+pub fn parse_interp(text: &str) -> Vec<Blk> {
+    let cells = |l: &str| -> Vec<String> { l.trim().trim_matches('|').split('|').map(|c| c.trim().to_string()).collect() };
+    let is_row = |l: &str| l.contains('|') && cells(l).len() >= 2;
+    let is_sep = |l: &str| { let c = cells(l); c.len() >= 2 && c.iter().all(|x| !x.is_empty() && x.chars().all(|ch| matches!(ch, '-' | ':' | ' '))) };
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let (mut out, mut i) = (Vec::new(), 0);
+    while i < lines.len() {
+        let l = lines[i];
+        if is_row(l) {
+            let mut rows = Vec::new();
+            while i < lines.len() && is_row(lines[i]) { if !is_sep(lines[i]) { rows.push(cells(lines[i])); } i += 1; }
+            let n = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+            for r in rows.iter_mut() { r.resize(n, String::new()); }
+            out.push(Blk::Table(rows));
+            continue;
+        }
+        i += 1;
+        if let Some(h) = l.strip_prefix("###").or_else(|| l.strip_prefix("##")).or_else(|| l.strip_prefix('#')) { out.push(Blk::Head(h.trim_start_matches('#').trim().to_string())); continue; }
+        if let Some(b) = l.strip_prefix("- ").or_else(|| l.strip_prefix("* ")).or_else(|| l.strip_prefix("• ")) { out.push(Blk::Bullet("•".into(), b.trim().to_string())); continue; }
+        let digits = l.chars().take_while(|c| c.is_ascii_digit()).count();
+        if digits > 0 && digits <= 2 && (l[digits..].starts_with(". ") || l[digits..].starts_with(") ")) { out.push(Blk::Bullet(format!("{}.", &l[..digits]), l[digits + 2..].trim().to_string())); continue; }
+        if l.ends_with(':') && l.chars().count() <= 60 { out.push(Blk::Head(l.trim_end_matches(':').to_string())); continue; }
+        out.push(Blk::Para(l.to_string()));
+    }
+    out
+}
+
+const IPAD: f32 = 10.0;
+/// How big this test's interpretation prints: the test's own size if it has one, else the lab's (1.0 = normal).
+pub fn interp_scale(p: &Profile, c: &TestConfig) -> f32 {
+    let pct = if c.interp_size > 0 { c.interp_size } else { p.interp_size };
+    (pct.clamp(60, 180) as f32) / 100.0
+}
+fn table_cols(m: &Metrics, rows: &[Vec<String>], w: f32, s: f32) -> Vec<f32> {
+    let n = rows.first().map_or(1, |r| r.len()).max(1);
+    let want: Vec<f32> = (0..n).map(|c| rows.iter().map(|r| m.width(&r[c], 8.6 * s, true)).fold(0.0f32, f32::max) + 10.0).map(|x| x.clamp(34.0, w)).collect();
+    let tot: f32 = want.iter().sum();
+    if tot <= w { let extra = (w - tot) / n as f32; want.iter().map(|x| x + extra).collect() }
+    else { let f = w / tot; want.iter().map(|x| (x * f).max(30.0)).collect() }
+}
+fn table_row_h(m: &Metrics, row: &[String], cols: &[f32], bold: bool, s: f32) -> f32 {
+    row.iter().zip(cols).map(|(c, w)| m.wrap(c, w - 8.0, 8.6 * s, bold).len().max(1)).max().unwrap_or(1) as f32 * 10.5 * s + 6.0
+}
+fn blk_height(m: &Metrics, b: &Blk, cw: f32, s: f32) -> f32 {
+    let w = cw - 2.0 * IPAD;
+    match b {
+        Blk::Head(t) => 5.0 + m.wrap(t, w, 9.2 * s, true).len() as f32 * 12.0 * s,
+        Blk::Para(t) => m.wrap(t, w, 8.8 * s, false).len() as f32 * 11.5 * s + 1.5,
+        Blk::Bullet(_, t) => m.wrap(t, w - 12.0, 8.8 * s, false).len() as f32 * 11.5 * s + 1.5,
+        Blk::Table(rows) => { let cols = table_cols(m, rows, w, s); rows.iter().enumerate().map(|(i, r)| table_row_h(m, r, &cols, i == 0 && rows.len() > 1, s)).sum::<f32>() + 6.0 }
+    }
+}
+fn interp_height(m: &Metrics, blocks: &[Blk], cw: f32, s: f32) -> f32 { 22.0 + blocks.iter().map(|b| blk_height(m, b, cw, s)).sum::<f32>() + 8.0 }
+
+/// Print an interpretation in a light box with a coloured edge; long text, bullets and tables break across pages cleanly.
+/// `s` is the size (1.0 = normal). Every step asks for a few points of extra room so the box never touches the bottom margin
+/// (where many letterheads print their own signature).
+fn draw_interp(l: &mut Layout, blocks: &[Blk], left: f32, tr: f32, cw: f32, s: f32) {
+    const BG: Color = (248, 245, 239);
+    const EDGE: Color = (144, 63, 0);
+    const CLEAR: f32 = 6.0;
+    let w = tr - left;
+    let (lh, th) = (11.5 * s, 10.5 * s);
+    let strip = |l: &mut Layout, h: f32| { let y = l.y; rect_fill(l, left, y, w, h, BG); rect_fill(l, left, y, 2.5, h, EDGE); };
+    l.need(22.0 + CLEAR + blocks.first().map_or(0.0, |b| blk_height(&l.m, b, cw, s).min(60.0)));
+    strip(l, 22.0);
+    let y = l.y + 14.0;
+    l.text(left + IPAD, y, "Interpretation", 9.2 * s, true, EDGE, Align::Left);
+    l.y += 22.0;
+    let x = left + IPAD;
+    for b in blocks {
+        match b {
+            Blk::Head(t) => {
+                let lines = l.m.wrap(t, cw - 2.0 * IPAD, 9.2 * s, true);
+                for (i, line) in lines.into_iter().enumerate() {
+                    l.need(12.0 * s + 5.0 + CLEAR);
+                    strip(l, 12.0 * s + if i == 0 { 5.0 } else { 0.0 });
+                    if i == 0 { l.y += 5.0; }
+                    let y = l.y + 9.5 * s; l.text(x, y, line, 9.2 * s, true, INK, Align::Left); l.y += 12.0 * s;
+                }
+            }
+            Blk::Para(t) => for line in l.m.wrap(t, cw - 2.0 * IPAD, 8.8 * s, false) { l.need(lh + CLEAR); strip(l, lh); let y = l.y + 9.0 * s; l.text(x, y, line, 8.8 * s, false, INK, Align::Left); l.y += lh; },
+            Blk::Bullet(mark, t) => for (i, line) in l.m.wrap(t, cw - 2.0 * IPAD - 12.0, 8.8 * s, false).into_iter().enumerate() {
+                l.need(lh + CLEAR); strip(l, lh); let y = l.y + 9.0 * s;
+                if i == 0 { l.text(x, y, mark.clone(), 8.8 * s, false, EDGE, Align::Left); }
+                l.text(x + 12.0, y, line, 8.8 * s, false, INK, Align::Left); l.y += lh;
+            },
+            Blk::Table(rows) => {
+                let tw = cw - 2.0 * IPAD;
+                let cols = table_cols(&l.m, rows, tw, s);
+                let head = rows.len() > 1;
+                for (ri, row) in rows.iter().enumerate() {
+                    let h = table_row_h(&l.m, row, &cols, ri == 0 && head, s);
+                    l.need(h + CLEAR);
+                    strip(l, h);
+                    let top = l.y;
+                    if ri == 0 && head { rect_fill(l, x, top, tw, h, (234, 226, 212)); } else { rect_fill(l, x, top, tw, h, (255, 255, 255)); }
+                    let mut cx = x;
+                    for (c, cell) in row.iter().enumerate() {
+                        for (k, line) in l.m.wrap(cell, cols[c] - 8.0, 8.6 * s, ri == 0 && head).into_iter().enumerate() { l.text(cx + 4.0, top + 10.0 * s + k as f32 * th, line, 8.6 * s, ri == 0 && head, INK, Align::Left); }
+                        l.line(cx, top, cx, top + h, 0.4, (200, 192, 178));
+                        cx += cols[c];
+                    }
+                    l.line(x + tw, top, x + tw, top + h, 0.4, (200, 192, 178));
+                    l.line(x, top, x + tw, top, 0.4, (200, 192, 178));
+                    l.y += h;
+                    if ri + 1 == rows.len() { l.line(x, l.y, x + tw, l.y, 0.4, (200, 192, 178)); }
+                }
+                strip(l, 6.0); l.y += 6.0;
+            }
+        }
+    }
+    strip(l, 8.0);
+    l.y += 8.0;
+}
+
+/// Turn the HTML kept in imported interpretations into the plain markup `parse_interp` understands: tables become `a | b` rows,
+/// list items `- item`, headings and all-bold lines `# Heading`. Text that has no HTML in it is passed through as it is.
+pub fn html_to_interp(h: &str) -> String {
+    #[derive(Default)]
+    struct S { lines: Vec<String>, cur: String, bold_n: usize, tot_n: usize, bold: i32, head: bool, li: bool, table: i32, row: Vec<String>, cell: String, in_cell: bool }
+    fn norm(t: &str) -> String {
+        let t = t.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&").replace(['\u{200b}', '\u{feff}'], "");
+        t.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+    impl S {
+        fn flush(&mut self) {
+            let t = norm(&self.cur);
+            if !t.is_empty() {
+                let all_bold = self.tot_n > 0 && self.bold_n == self.tot_n && self.tot_n <= 60;
+                self.lines.push(if self.li { format!("- {t}") } else if self.head || all_bold { format!("# {}", t.trim_end_matches(':')) } else { t });
+            }
+            self.cur.clear(); self.bold_n = 0; self.tot_n = 0; self.head = false; self.li = false;
+        }
+        fn brk(&mut self) { if self.in_cell { self.cell.push(' '); } else { self.flush(); } }
+        fn tag(&mut self, name: &str, close: bool) {
+            match name {
+                "br" | "p" | "div" | "ul" | "ol" | "section" | "blockquote" => self.brk(),
+                "li" => { self.flush(); if !close { self.li = true; } }
+                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => { self.flush(); if !close { self.head = true; } }
+                "b" | "strong" => self.bold += if close { -1 } else { 1 },
+                "table" => { self.flush(); self.table += if close { -1 } else { 1 }; self.table = self.table.max(0); }
+                "tr" => { if close { if !self.row.is_empty() && self.row.iter().any(|c| !c.is_empty()) { let r = self.row.join(" | "); self.lines.push(r); } self.row.clear(); } else { self.row.clear(); } }
+                "td" | "th" => { if close { let c = norm(&self.cell).replace('|', "/"); self.row.push(c); self.cell.clear(); self.in_cell = false; } else { self.cell.clear(); self.in_cell = true; } }
+                _ => {}
+            }
+        }
+    }
+    if !h.contains('<') { return h.lines().map(norm).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n"); }
+    let mut s = S::default();
+    let mut tag = String::new();
+    let mut in_tag = false;
+    for c in h.chars() {
+        match c {
+            '<' if !in_tag => { in_tag = true; tag.clear(); }
+            '>' if in_tag => {
+                in_tag = false;
+                let t = tag.trim().to_lowercase();
+                let close = t.starts_with('/');
+                let name: String = t.trim_start_matches('/').chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+                s.tag(&name, close);
+            }
+            _ if in_tag => tag.push(c),
+            _ => { if s.in_cell { s.cell.push(c); } else { s.cur.push(c); if !c.is_whitespace() { s.tot_n += 1; if s.bold > 0 { s.bold_n += 1; } } } }
+        }
+    }
+    s.flush();
+    s.lines.join("\n")
+}
+
 pub fn strip_html(h: &str) -> String {
     let (mut out, mut tag) = (String::new(), String::new());
     let mut in_tag = false;
@@ -1102,4 +1275,46 @@ pub fn strip_html(h: &str) -> String {
     }
     let s = out.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'");
     s.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches('|').trim().to_string()).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+#[cfg(test)]
+mod interp_tests {
+    use super::*;
+    #[test]
+    fn imported_html_tables_and_lists_become_boxes() {
+        let h = "<p><b>Clinical significance:</b></p><table><thead><tr><th><div>Level</div></th><th><div>Meaning</div></th></tr></thead><tbody><tr><td><div>Normal&nbsp;</div></td><td><div>All fine</div></td></tr></tbody></table><ul><li>first</li><li>second</li></ul><p>Done.</p>";
+        let t = html_to_interp(h);
+        let b = parse_interp(&t);
+        assert_eq!(b[0], Blk::Head("Clinical significance".into()));
+        assert_eq!(b[1], Blk::Table(vec![vec!["Level".into(), "Meaning".into()], vec!["Normal".into(), "All fine".into()]]));
+        assert_eq!(b[2], Blk::Bullet("•".into(), "first".into()));
+        assert_eq!(b[4], Blk::Para("Done.".into()));
+        assert_eq!(html_to_interp("plain\n- a"), "plain\n- a");
+    }
+    #[test]
+    fn size_comes_from_the_test_or_the_lab() {
+        let mut p = Profile::default(); let mut c = TestConfig::default();
+        assert!((interp_scale(&p, &c) - 1.0).abs() < 1e-6);
+        p.interp_size = 120; assert!((interp_scale(&p, &c) - 1.2).abs() < 1e-6);
+        c.interp_size = 85; assert!((interp_scale(&p, &c) - 0.85).abs() < 1e-6);
+    }
+    #[test]
+    fn plain_text_becomes_headings_bullets_and_tables() {
+        let b = parse_interp("Summary:\nThe level is high.\n- first point\n2. second\n| Range | Meaning |\n|---|---|\n| < 5 | Normal |\n| > 5 | High |\nLast line");
+        assert_eq!(b[0], Blk::Head("Summary".into()));
+        assert_eq!(b[1], Blk::Para("The level is high.".into()));
+        assert_eq!(b[2], Blk::Bullet("•".into(), "first point".into()));
+        assert_eq!(b[3], Blk::Bullet("2.".into(), "second".into()));
+        match &b[4] { Blk::Table(r) => { assert_eq!(r.len(), 3, "separator row dropped"); assert_eq!(r[1], vec!["< 5", "Normal"]); } x => panic!("{x:?}") }
+        assert_eq!(b[5], Blk::Para("Last line".into()));
+    }
+    #[test]
+    fn the_lab_wide_switch_and_a_per_test_opt_out() {
+        let mut p = Profile::default();
+        let mut c = TestConfig::default();
+        assert!(!interp_on(&p, &c), "off by default");
+        c.show_interpretation = true; assert!(interp_on(&p, &c));
+        c.show_interpretation = false; p.interpretations_on = true; assert!(interp_on(&p, &c));
+        c.hide_interpretation = true; assert!(!interp_on(&p, &c), "a test can opt out");
+    }
 }

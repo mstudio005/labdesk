@@ -133,7 +133,10 @@ fn saved_sign_in_survives_restart_and_ends_properly() {
     assert_eq!(s.resume_session(&token).unwrap().unwrap().id, uid);
     assert!(s.resume_session("garbage").unwrap().is_none());
     // the token itself is not stored
-    let n: i64 = rusqlite::Connection::open(&db).unwrap().query_row("SELECT COUNT(*) FROM sessions WHERE token_hash=?1", [&token], |r| r.get(0)).unwrap();
+    let raw = rusqlite::Connection::open(&db).unwrap();
+    let key = labdesk_core::keystore::load_or_create(&db, false).unwrap();
+    raw.execute_batch(&format!("PRAGMA key = \"x'{}'\";", key.iter().map(|b| format!("{b:02x}")).collect::<String>())).unwrap();
+    let n: i64 = raw.query_row("SELECT COUNT(*) FROM sessions WHERE token_hash=?1", [&token], |r| r.get(0)).unwrap();
     assert_eq!(n, 0);
     s.end_session(&token).unwrap();
     assert!(s.resume_session(&token).unwrap().is_none());
@@ -151,11 +154,11 @@ fn saved_sign_in_survives_restart_and_ends_properly() {
 
 fn set_backup(s: &mut Store, local: &std::path::Path, cloud: &std::path::Path, pw: Option<&str>) {
     s.save_backup_settings(&admin(), &BackupSettings { folder: local.to_string_lossy().into(), cloud_folder: cloud.to_string_lossy().into(),
-        encrypt: pw.is_some(), password: pw.unwrap_or("").into(), keep: 30 }).unwrap();
+        encrypt: true, password: pw.unwrap_or("").into(), keep: 30 }).unwrap();
 }
 
 #[test]
-fn backup_restore_round_trip_plain_and_locked() {
+fn backups_are_always_locked_and_restore_round_trips() {
     let (mut s, o) = lab();
     let dir = tempfile::tempdir().unwrap();
     let (local, cloud, safety) = (dir.path().join("local"), dir.path().join("cloud"), dir.path().join("safety"));
@@ -164,22 +167,31 @@ fn backup_restore_round_trip_plain_and_locked() {
     let (done, failed) = s.backup_now(&admin()).unwrap();
     assert!(failed.is_empty() && done.len() == 2, "copy reached the cloud folder");
     let plain = done[0].clone();
-    assert!(!is_encrypted_backup(&plain));
+    assert!(is_encrypted_backup(&plain), "a backup is locked even if nobody chose a password: LabDesk made one");
+    assert!(s.backup_password_unseen(), "an Admin is shown the made-up password once");
+    let auto_pw = s.backup_password(&admin()).unwrap();
+    assert!(auto_pw.len() >= 20 && s.backup_password(&desk()).is_err());
     set_backup(&mut s, &local, &cloud, Some("my backup pw"));
+    assert!(!s.backup_password_unseen(), "choosing a password counts as having seen it");
     let locked = s.backup_now(&admin()).unwrap().0[0].clone();
     assert!(is_encrypted_backup(&locked));
+    assert!(!std::fs::read(&locked).unwrap().windows(4).any(|w| w == b"SQLi"), "no open database inside");
     assert!(s.backup_now(&desk()).is_err(), "Admin only");
     // the lab keeps working, then we go back to the backup
     s.delete_order(&admin(), o.id, "oops, wrong").unwrap();
     assert!(s.orders("", 10).unwrap().is_empty());
-    assert!(s.restore_from(&desk(), &plain, None, &safety).is_err(), "Admin only");
+    assert!(s.restore_from(&desk(), &plain, Some(&auto_pw), &safety).is_err(), "Admin only");
+    // the older backup still opens with the password it was made with
+    s.restore_from(&admin(), &plain, Some(&auto_pw), &safety).unwrap();
+    assert_eq!(s.orders("", 10).unwrap().len(), 1);
+    s.delete_order(&admin(), o.id, "oops again").unwrap();
     assert!(s.restore_from(&admin(), &locked, None, &safety).unwrap_err().to_string().contains("locked"));
     assert!(s.restore_from(&admin(), &locked, Some("wrong"), &safety).unwrap_err().to_string().contains("password"));
     let kept = s.restore_from(&admin(), &locked, Some("my backup pw"), &safety).unwrap();
     assert!(kept.exists(), "safety copy of the state before restoring");
     assert_eq!(s.orders("", 10).unwrap().len(), 1, "report is back");
-    // a backup never carries the password that locks it
-    assert_eq!(s.backup_settings().unwrap().password, "", "password was not inside the backup");
+    // a backup never carries the password that locks it: after restoring, the password typed is the lab's password
+    assert_eq!(s.backup_settings().unwrap().password, "my backup pw");
     // garbage is refused without touching anything
     let junk = dir.path().join("junk.ldbk"); std::fs::write(&junk, b"hello world, not a backup").unwrap();
     assert!(s.restore_from(&admin(), &junk, None, &safety).is_err());
@@ -191,12 +203,17 @@ fn restore_into_a_new_computer() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = Store::open_in_memory().unwrap();
     let u = a.create_first_admin("boss", "Boss", "secret1").unwrap();
-    set_backup(&mut a, dir.path(), dir.path(), None);
+    set_backup(&mut a, dir.path(), dir.path(), Some("far away pw"));
     let f = a.backup_now(&u.actor()).unwrap().0[0].clone();
     let mut fresh = Store::open(dir.path().join("new.db")).unwrap();
-    fresh.restore_on_first_run(&f, None).unwrap();
+    assert!(fresh.restore_on_first_run(&f, None).is_err(), "needs the password");
+    fresh.restore_on_first_run(&f, Some("far away pw")).unwrap();
     fresh.authenticate("boss", "secret1").unwrap();
-    assert!(fresh.restore_on_first_run(&f, None).is_err(), "once people exist, only an Admin can restore");
+    assert!(fresh.restore_on_first_run(&f, Some("far away pw")).is_err(), "once people exist, only an Admin can restore");
+    // the new computer's own file is locked and still opens after the restore
+    drop(fresh);
+    let mut again = Store::open(dir.path().join("new.db")).unwrap();
+    again.authenticate("boss", "secret1").unwrap();
 }
 
 #[test]

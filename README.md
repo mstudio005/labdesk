@@ -17,7 +17,7 @@ Made in Kashmir by [Syed Mutaib](https://github.com/mstudio005) for small pathol
 - **Blood cell counter link.** Receives HL7 results from an analyzer on a TCP port, shows the values and graphs, and attaches them to a report. Nothing is approved automatically.
 - **Analytics.** Visits, money, busy hours, payment methods, departments and tests.
 - **Sharing.** Email (your own SMTP account) and WhatsApp Web through the optional [LabDesk Bridge](extension/README.md) browser extension. A person always presses Send.
-- **Safe data.** Daily backups, optional password-locked backups (ChaCha20-Poly1305), cloud-folder copy, restore on a new PC, reversible deletes.
+- **Safe data.** Daily backups, the lab data file is encrypted on disk (AES-256, SQLCipher) and every backup is locked with a password (ChaCha20-Poly1305), cloud-folder copy, restore on a new PC, reversible deletes.
 - **Offline first.** No server, no account, no telemetry. The internet is used only for update checks, email and WhatsApp Web, and only when you ask.
 
 ## Install

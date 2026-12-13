@@ -13,6 +13,7 @@ pub mod machine;
 pub mod model;
 pub mod patients;
 pub mod home;
+pub mod keystore;
 pub mod photos;
 pub mod review;
 pub mod totp;

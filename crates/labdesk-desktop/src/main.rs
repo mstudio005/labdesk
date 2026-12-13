@@ -31,6 +31,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let data_dir = db.parent().map(|d| d.to_path_buf()).filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| PathBuf::from("."));
     std::fs::create_dir_all(&data_dir)?;
     diag::install_panic_hook(data_dir.clone());
+    // leftovers that could hold patient data if an earlier run was cut off: AI request files, test previews, old restore copies
+    let _ = std::fs::remove_dir_all(data_dir.join("ai-tmp"));
+    if let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if n.starts_with("LabDesk preview ") || n.starts_with("labdesk-restore-") || n.starts_with(".labdesk-tmp-") { labdesk_core::keystore::shred(&e.path()); }
+        }
+    }
     let mut store = Store::open(&db)?;
     let admin = Actor::new("Setup", Role::Admin);
     if let Some(file) = import { let n = store.import_catalogue(&admin, &std::fs::read_to_string(file)?)?; eprintln!("Imported {n} tests"); }

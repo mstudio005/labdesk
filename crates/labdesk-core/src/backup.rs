@@ -12,7 +12,7 @@ use crate::store::{allow, audit, Store};
 use crate::users::pbkdf2;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ const MAGIC: &[u8; 4] = b"LDBK";
 #[cfg(debug_assertions)]
 const KDF_ITERS: u32 = 2_000;
 #[cfg(not(debug_assertions))]
-const KDF_ITERS: u32 = 200_000;
+const KDF_ITERS: u32 = 600_000;
 /// How many automatic backups are kept in each folder.
 pub const KEEP: usize = 30;
 
@@ -34,14 +34,14 @@ pub struct BackupSettings {
     pub folder: String,
     /// Optional second folder that a cloud app keeps in sync (Google Drive, OneDrive, Dropbox...).
     pub cloud_folder: String,
-    /// Lock backups with `password`.
+    /// Backups are always locked with `password` (kept only for older settings files).
     pub encrypt: bool,
     pub password: String,
     /// How many backups to keep in each folder (older ones are removed).
     pub keep: usize,
 }
 impl Default for BackupSettings {
-    fn default() -> Self { Self { folder: String::new(), cloud_folder: String::new(), encrypt: false, password: String::new(), keep: KEEP } }
+    fn default() -> Self { Self { folder: String::new(), cloud_folder: String::new(), encrypt: true, password: String::new(), keep: KEEP } }
 }
 
 #[derive(Debug, Clone)]
@@ -87,9 +87,8 @@ fn open_seal(bytes: &[u8], password: Option<&str>) -> Result<Vec<u8>> {
 }
 
 /// Look inside a database copy: is it whole, and is it a LabDesk database we understand?
-fn validate(path: &Path) -> Result<()> {
+fn validate(c: &Connection) -> Result<()> {
     let bad = || Error::Rule("This file is not a usable LabDesk backup.".into());
-    let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|_| bad())?;
     let ok: String = c.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|_| bad())?;
     check(ok == "ok", "This backup is damaged and cannot be used.")?;
     let v: i64 = c.pragma_query_value(None, "user_version", |r| r.get(0)).map_err(|_| bad())?;
@@ -100,6 +99,14 @@ fn validate(path: &Path) -> Result<()> {
         check(n.is_some(), "This is not a LabDesk backup.")?;
     }
     Ok(())
+}
+/// A readable, easy to copy password such as `K7MQ-R4XP-9WTD-H2NB-6CVE` (no look-alike letters, about 100 bits).
+fn make_password() -> Result<String> {
+    const A: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let mut raw = [0u8; 20];
+    getrandom::fill(&mut raw).map_err(|e| Error::Rule(format!("The computer could not make a secure random number: {e}")))?;
+    let chars: Vec<char> = raw.iter().map(|b| A[(*b as usize) % A.len()] as char).collect();
+    Ok(chars.chunks(5).map(|c| c.iter().collect::<String>()).collect::<Vec<_>>().join("-"))
 }
 
 /// Does this backup file need a password?
@@ -122,10 +129,14 @@ impl Store {
         for f in [&b.folder, &b.cloud_folder] {
             if !f.trim().is_empty() { check(Path::new(f.trim()).is_dir(), format!("The folder \"{}\" does not exist", f.trim()))?; }
         }
-        if b.encrypt { check(b.password.chars().count() >= 6, "Please choose a backup password of at least 6 characters")?; }
-        let clean = BackupSettings { folder: b.folder.trim().into(), cloud_folder: b.cloud_folder.trim().into(), encrypt: b.encrypt, password: b.password.clone(), keep: b.keep.clamp(3, 365) };
+        // Backups are always locked. An empty password field means "keep the password we have".
+        let current = self.backup_settings()?.password;
+        let password = if b.password.is_empty() { current.clone() } else { b.password.clone() };
+        check(password.chars().count() >= 8, "Please choose a backup password of at least 8 characters")?;
+        let clean = BackupSettings { folder: b.folder.trim().into(), cloud_folder: b.cloud_folder.trim().into(), encrypt: true, password: password.clone(), keep: b.keep.clamp(3, 365) };
+        if password != current { self.conn.execute("DELETE FROM settings WHERE key='backup_pw_unseen'", [])?; }
         self.conn.execute("INSERT INTO settings(key,value) VALUES('backup',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [serde_json::to_string(&clean)?])?;
-        audit(&self.conn, actor, "backup_settings", "settings", 0, json!({ "locked": clean.encrypt, "cloud": !clean.cloud_folder.is_empty() }))?;
+        audit(&self.conn, actor, "backup_settings", "settings", 0, json!({ "password_changed": password != current, "cloud": !clean.cloud_folder.is_empty() }))?;
         Ok(())
     }
     /// When the last successful backup was made (ISO time).
@@ -133,15 +144,60 @@ impl Store {
         Ok(self.conn.query_row("SELECT value FROM settings WHERE key='last_backup'", [], |r| r.get(0)).optional()?)
     }
 
-    /// A consistent copy of the database as backup-file bytes. The backup password is removed from the copy.
-    fn sealed_copy(&self, scratch: &Path, password: Option<&str>) -> Result<Vec<u8>> {
-        let tmp = scratch.join(format!(".labdesk-tmp-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&tmp);
-        self.conn.execute("VACUUM INTO ?1", [tmp.to_string_lossy().as_ref()])?;
-        let strip = Connection::open(&tmp).and_then(|c| c.execute("UPDATE settings SET value=json_remove(value,'$.password') WHERE key IN ('backup','email')", []).map(|_| ()));
-        let plain = strip.map_err(Error::from).and_then(|_| std::fs::read(&tmp).map_err(io));
-        let _ = std::fs::remove_file(&tmp);
-        seal(&plain?, password)
+    /// Backups are always locked. If this lab has no backup password yet (a new lab, or one made by an older LabDesk),
+    /// make a strong one now. It is kept in the (locked) database, and an Admin is shown it once to write down.
+    pub(crate) fn ensure_backup_password(&mut self) -> Result<()> {
+        let mut cfg = self.backup_settings()?;
+        if cfg.encrypt && !cfg.password.is_empty() { return Ok(()); }
+        cfg.encrypt = true;
+        if cfg.password.is_empty() { cfg.password = make_password()?; }
+        self.conn.execute("INSERT INTO settings(key,value) VALUES('backup',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [serde_json::to_string(&cfg)?])?;
+        self.conn.execute("INSERT INTO settings(key,value) VALUES('backup_pw_unseen','1') ON CONFLICT(key) DO UPDATE SET value='1'", [])?;
+        Ok(())
+    }
+    /// The backup password, for an Admin who asks to see it.
+    pub fn backup_password(&self, actor: &Actor) -> Result<String> {
+        allow(actor, &[Role::Admin])?;
+        Ok(self.backup_settings()?.password)
+    }
+    /// Is there a new backup password that no Admin has seen yet?
+    pub fn backup_password_unseen(&self) -> bool {
+        self.conn.query_row("SELECT value FROM settings WHERE key='backup_pw_unseen'", [], |r| r.get::<_, String>(0)).optional().ok().flatten().is_some()
+    }
+    pub fn backup_password_seen(&mut self, actor: &Actor) -> Result<()> {
+        allow(actor, &[Role::Admin])?;
+        self.conn.execute("DELETE FROM settings WHERE key='backup_pw_unseen'", [])?;
+        audit(&self.conn, actor, "backup_password_seen", "settings", 0, json!({}))?;
+        Ok(())
+    }
+
+    /// A consistent copy of the database as backup-file bytes, locked with the backup password.
+    /// The copy is made in memory (never as an open file on the disk) and the passwords are removed from it.
+    fn sealed_copy(&self, password: &str) -> Result<Vec<u8>> {
+        let v: i64 = self.conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        self.conn.execute_batch("ATTACH DATABASE ':memory:' AS plainx KEY ''; SELECT sqlcipher_export('plainx');")?;
+        let made = (|| -> Result<Vec<u8>> {
+            self.conn.execute_batch(&format!("PRAGMA plainx.user_version = {v};"))?;
+            self.conn.execute("UPDATE plainx.settings SET value=json_remove(value,'$.password') WHERE key IN ('backup','email')", [])?;
+            self.conn.execute("DELETE FROM plainx.settings WHERE key='backup_pw_unseen'", [])?;
+            let data = self.conn.serialize("plainx")?;
+            Ok(data.to_vec())
+        })();
+        let _ = self.conn.execute_batch("DETACH DATABASE plainx;");
+        seal(&made?, Some(password))
+    }
+    /// Lock any older backup in the backup folders that is not locked yet (an older LabDesk could write open backups).
+    fn lock_old_backups(&self, dirs: &[PathBuf], password: &str) {
+        for d in dirs {
+            let Ok(list) = list_backups(d) else { continue };
+            for b in list.into_iter().filter(|b| !b.encrypted) {
+                let Ok(bytes) = std::fs::read(&b.path) else { continue };
+                let Ok(plain) = open_seal(&bytes, None) else { continue };
+                let Ok(sealed) = seal(&plain, Some(password)) else { continue };
+                let part = b.path.with_extension("part");
+                if std::fs::write(&part, sealed).and_then(|_| std::fs::rename(&part, &b.path)).is_err() { let _ = std::fs::remove_file(&part); }
+            }
+        }
     }
 
     /// Write one backup into every chosen folder. Returns (files written, problems). One folder failing
@@ -150,9 +206,9 @@ impl Store {
         let cfg = self.backup_settings()?;
         let targets: Vec<PathBuf> = [&cfg.folder, &cfg.cloud_folder].into_iter().filter(|f| !f.trim().is_empty()).map(PathBuf::from).collect();
         check(!targets.is_empty(), "Choose a backup folder first (Settings, Data & backup)")?;
-        let pw = if cfg.encrypt { check(!cfg.password.is_empty(), "The backup password is missing. Please enter it in Data & backup.")?; Some(cfg.password.as_str()) } else { None };
-        let first = targets.iter().find(|t| t.is_dir()).cloned().unwrap_or_else(std::env::temp_dir);
-        let sealed = self.sealed_copy(&first, pw)?;
+        check(!cfg.password.is_empty(), "The backup password is missing. Please enter it in Data & backup.")?;
+        self.lock_old_backups(&targets, &cfg.password);
+        let sealed = self.sealed_copy(&cfg.password)?;
         let (mut done, mut failed) = (Vec::new(), Vec::new());
         let stamp = ist_stamp();
         for dir in &targets {
@@ -181,7 +237,7 @@ impl Store {
     pub fn auto_backup(&mut self) -> Result<Option<(Vec<PathBuf>, Vec<String>)>> {
         let cfg = self.backup_settings()?;
         if cfg.folder.trim().is_empty() && cfg.cloud_folder.trim().is_empty() { return Ok(None); }
-        if cfg.encrypt && cfg.password.is_empty() { return Ok(None); }
+        if cfg.password.is_empty() { return Ok(None); }
         if let Some(t) = self.last_backup()? {
             let ist = chrono::FixedOffset::east_opt(5 * 3600 + 1800).expect("valid offset");
             let day = chrono::DateTime::parse_from_rfc3339(&t).map(|d| d.with_timezone(&ist).format("%Y%m%d").to_string()).unwrap_or_default();
@@ -204,32 +260,53 @@ impl Store {
     fn restore_inner(&mut self, who: &Actor, file: &Path, password: Option<&str>, safety_dir: Option<&Path>) -> Result<Option<PathBuf>> {
         let bytes = std::fs::read(file).map_err(io)?;
         let plain = open_seal(&bytes, password)?;
-        let tmp = std::env::temp_dir().join(format!("labdesk-restore-{}.db", std::process::id()));
-        std::fs::write(&tmp, &plain).map_err(io)?;
-        let result = (|| -> Result<Option<PathBuf>> {
-            validate(&tmp)?;
-            let mut kept = None;
-            if let Some(dir) = safety_dir {
-                std::fs::create_dir_all(dir).map_err(io)?;
-                let sealed = self.sealed_copy(dir, None)?;
-                let p = dir.join(format!("labdesk-before-restore-{}.ldbk", ist_stamp()));
-                std::fs::write(&p, sealed).map_err(io)?;
-                kept = Some(p);
+        // the backup is opened in memory: its open contents are never written to the disk
+        let mut mem = Connection::open_in_memory()?;
+        mem.deserialize_read_exact("main", &mut &plain[..], plain.len(), false).map_err(|_| Error::Rule("This file is not a usable LabDesk backup.".into()))?;
+        validate(&mem)?;
+        let mut kept = None;
+        if let Some(dir) = safety_dir {
+            std::fs::create_dir_all(dir).map_err(io)?;
+            let pw = self.backup_settings()?.password;
+            let sealed = self.sealed_copy(&pw)?;
+            let p = dir.join(format!("labdesk-before-restore-{}.ldbk", ist_stamp()));
+            std::fs::write(&p, sealed).map_err(io)?;
+            kept = Some(p);
+        }
+        match (self.path.clone(), self.key) {
+            (Some(p), Some(k)) => {
+                let tmp = p.with_file_name(format!("{}.restore-tmp", p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
+                crate::store::export_locked(&mem, &tmp, &k)?;
+                let placeholder = Connection::open_in_memory()?;
+                let live = std::mem::replace(&mut self.conn, placeholder);
+                live.close().map_err(|(_, e)| Error::from(e))?;
+                std::fs::rename(&tmp, &p).map_err(io)?;
+                let conn = Connection::open(&p)?;
+                crate::store::apply_key(&conn, &k)?;
+                conn.pragma_update(None, "journal_mode", "WAL")?;
+                conn.pragma_update(None, "synchronous", "FULL")?;
+                conn.pragma_update(None, "foreign_keys", "ON")?;
+                conn.pragma_update(None, "secure_delete", "ON")?;
+                conn.busy_timeout(std::time::Duration::from_secs(5))?;
+                self.conn = conn;
             }
-            let src = Connection::open_with_flags(&tmp, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            {
-                let bk = rusqlite::backup::Backup::new(&src, &mut self.conn)?;
+            _ => {
+                let bk = rusqlite::backup::Backup::new(&mem, &mut self.conn)?;
                 bk.run_to_completion(256, std::time::Duration::from_millis(0), None)?;
             }
-            drop(src);
-            crate::store::migrate(&self.conn)?;
-            // nobody stays signed in from before the restore
-            self.conn.execute("DELETE FROM sessions", [])?;
-            self.conn.execute("UPDATE login_guard SET fails=0,locked_until=NULL", [])?;
-            Ok(kept)
-        })();
-        let _ = std::fs::remove_file(&tmp);
-        let kept = result?;
+        }
+        drop(mem);
+        crate::store::migrate(&self.conn)?;
+        // nobody stays signed in from before the restore
+        self.conn.execute("DELETE FROM sessions", [])?;
+        self.conn.execute("UPDATE login_guard SET fails=0,locked_until=NULL", [])?;
+        // the backup never holds its own password: the one just typed is the lab's backup password from now on
+        if let Some(pw) = password.filter(|p| !p.is_empty()) {
+            let mut cfg = self.backup_settings()?;
+            cfg.encrypt = true; cfg.password = pw.to_string();
+            self.conn.execute("INSERT INTO settings(key,value) VALUES('backup',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [serde_json::to_string(&cfg)?])?;
+        }
+        self.ensure_backup_password()?;
         let _ = audit(&self.conn, who, "restore_backup", "backup", 0, json!({ "file": file.file_name().map(|n| n.to_string_lossy().to_string()) }));
         Ok(kept)
     }

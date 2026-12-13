@@ -86,6 +86,10 @@ pub struct TestConfig {
     #[serde(default)] pub interpretation: String,
     /// Print the interpretation under the test on the report.
     #[serde(default)] pub show_interpretation: bool,
+    /// This test never prints its interpretation, even when the lab prints interpretations everywhere.
+    #[serde(default)] pub hide_interpretation: bool,
+    /// How big this test's interpretation prints, in percent (0 = use the lab's size).
+    #[serde(default)] pub interp_size: u16,
     #[serde(default = "both")] pub gender: String,
     #[serde(default)] pub only_billing: bool,
     #[serde(default)] pub start_next_page: bool,
@@ -287,11 +291,19 @@ pub struct Profile {
     pub header_design: u8,
     /// Size of the printed result text, in percent (70-120). 100 is the normal size.
     pub text_size: u8,
+    /// How HIGH / LOW results print: 0 = red bold for high and blue bold for low, 1 = black bold for both.
+    pub flag_style: u8,
+    /// Print "Approved by: name" at the end of the report.
+    pub show_approved_by: bool,
+    /// Print the interpretation under every test that has one (a test can still opt out).
+    pub interpretations_on: bool,
+    /// Size of printed interpretations in percent (100 = normal).
+    pub interp_size: u16,
 }
 impl Default for Profile {
     fn default() -> Self {
         Self { name: String::new(), address: String::new(), phone: String::new(), email: String::new(), signatory: String::new(),
-            qualification: String::new(), ending_line: "~~ End of report ~~".into(), top_mm: 42.0, bottom_mm: 28.0, left_mm: 15.0, right_mm: 15.0, header_design: 0, text_size: 100 }
+            qualification: String::new(), ending_line: "~~ End of report ~~".into(), top_mm: 42.0, bottom_mm: 28.0, left_mm: 15.0, right_mm: 15.0, header_design: 0, text_size: 100, flag_style: 0, show_approved_by: false, interpretations_on: false, interp_size: 100 }
     }
 }
 

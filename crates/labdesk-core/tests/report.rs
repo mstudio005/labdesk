@@ -193,3 +193,22 @@ fn bill_prefs_remember_the_main_button_and_old_data_still_loads() {
     let old: labdesk_core::BillPrefs = serde_json::from_str(r#"{"header":true,"paper":"a4"}"#).unwrap();
     assert_eq!(old.after_save, "bill");
 }
+
+#[test]
+fn interpretation_is_printed_in_a_box_with_a_table_and_flags_have_colours() {
+    let mut o = sample_order();
+    let mut t = big_test(1, "Thyroid", 4, false);
+    t.config.show_interpretation = true;
+    t.config.interpretation = "What the result can mean:\n- A high value can mean the gland works too much.\n- A low value can mean it works too little.\n| Range | Meaning |\n|---|---|\n| below 0.4 | Low |\n| 0.4 to 4.0 | Normal |\n| above 4.0 | High |\nRead it together with the doctor's examination.".into();
+    o.tests = vec![t];
+    let mut prof = profile();
+    let r = render(&ReportInput { order: &o, profile: &prof, letterhead: None, signature: None, use_letterhead: true }).unwrap();
+    if let Ok(p) = std::env::var("LABDESK_TEST_PDF2") { std::fs::write(p, &r.pdf).unwrap(); }
+    assert_eq!(r.pages, 1);
+    // switched off for this test: nothing is printed, and the whole PDF is smaller
+    o.tests[0].config.hide_interpretation = true;
+    prof.interpretations_on = true;
+    let off = render(&ReportInput { order: &o, profile: &prof, letterhead: None, signature: None, use_letterhead: true }).unwrap();
+    assert!(off.pdf.len() < r.pdf.len());
+    assert!(!prof.show_approved_by, "Approved by is off by default");
+}
