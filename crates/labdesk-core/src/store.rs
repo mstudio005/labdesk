@@ -645,7 +645,7 @@ impl Store {
             check(v.is_finite() && (0.0..=120.0).contains(&v), format!("{label} margin must be between 0 and 120 mm"))?;
         }
         let clean = Profile { name: s(&p.name, 200), address: s(&p.address, 500), phone: s(&p.phone, 80), email: s(&p.email, 120),
-            signatory: s(&p.signatory, 120), qualification: s(&p.qualification, 200), ending_line: s(&p.ending_line, 80), header_design: p.header_design.min(7), text_size: p.text_size.clamp(70, 120), ..p.clone() };
+            signatory: s(&p.signatory, 120), qualification: s(&p.qualification, 200), ending_line: s(&p.ending_line, 80), header_design: p.header_design.min(7), text_size: p.text_size.clamp(70, 200), ..p.clone() };
         self.conn.execute("INSERT INTO settings(key,value) VALUES('profile',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [serde_json::to_string(&clean)?])?;
         audit(&self.conn, actor, "save", "profile", 0, json!({}))?;
         Ok(())

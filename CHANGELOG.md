@@ -2,9 +2,11 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) (while the number starts with 0, any release may change things).
 
-## [1.1.0-beta.4]
+## [1.1.0-beta.5]
 
 ### Added
+- **Titles on New Patient:** Auto, Mr, Master, Shri, Dr, Baby for men and Auto, Mrs, Miss, Ms, Smt, Kumari, Dr, Baby for women. The list follows the gender, and choosing a title that is only for men or only for women locks the gender to match (choose Auto to unlock it). The title can be corrected later with the patient's details.
+- **The size of the printed results is a free percentage** (70 to 200) in Settings > Report paper, instead of four fixed steps.
 - **Check a printed report with a phone** (Scan page, USE A PHONE). LabDesk shows a code; the phone opens a page from LabDesk on the lab Wi-Fi, takes a photo of the printed report (or picks a picture of it), and LabDesk reads the QR code from the photo and shows the patient, the report and whether the paper is genuine. The USB scanner still works (marked legacy).
 - **AI on New Patient reads the tests and the results too.** One photo fills the patient's details, chooses the tests that are written on the paper and keeps the values it read; they are saved as a draft when you press Register (nobody has approved them). To read results later, use PHOTO / AI inside the result sheet as before.
 - **Size of interpretations, any size you like:** type a percentage (60 to 180, 100 = normal) for the whole lab in Settings > Report paper, and optionally a different percentage for each test in the test editor.

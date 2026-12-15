@@ -112,7 +112,10 @@ component VerdictBar inherits Rectangle {
 // The patient's details. Used when registering and when correcting a patient later.
 component PatientForm inherits VerticalLayout {
     in-out property <string> first; in-out property <string> last; in-out property <string> age;
-    in-out property <int> age-type: 0; in-out property <int> gender: 0;
+    in-out property <int> age-type: 0; in-out property <int> gender: 0; in-out property <string> title;
+    // -1: the title fits any gender; 0 or 1: the title is for men or for women only, so it fixes the gender
+    property <int> title-sex: (root.title == "Mr" || root.title == "Master" || root.title == "Shri") ? 0 : (root.title == "Mrs" || root.title == "Miss" || root.title == "Ms" || root.title == "Smt" || root.title == "Kumari") ? 1 : -1;
+    property <[string]> title-options: root.gender == 0 ? ["Auto", "Mr", "Master", "Shri", "Dr", "Baby"] : root.gender == 1 ? ["Auto", "Mrs", "Miss", "Ms", "Smt", "Kumari", "Dr", "Baby"] : ["Auto", "Dr", "Baby"];
     in-out property <string> phone; in-out property <string> email; in-out property <string> address;
     in-out property <int> ref-mode: 0; in-out property <string> doctor;
     in-out property <string> err-first; in-out property <string> err-age; in-out property <string> err-address; in-out property <string> err-email; in-out property <string> err-doctor;
@@ -121,6 +124,8 @@ component PatientForm inherits VerticalLayout {
     callback doctor-edited(string);
     spacing: 12px; alignment: start;
     HorizontalLayout { spacing: 10px;
+        VerticalLayout { width: 112px; spacing: 4px; Micro { text: "TITLE"; } Pick { options: root.title-options; text: root.title == "" ? "Auto" : root.title; enabled: !root.lock-name; menu-width: 130px;
+            picked(t) => { root.title = t == "Auto" ? "" : t; if (t == "Mr" || t == "Master" || t == "Shri") { root.gender = 0; } else if (t == "Mrs" || t == "Miss" || t == "Ms" || t == "Smt" || t == "Kumari") { root.gender = 1; } } } }
         Field { horizontal-stretch: 1; preferred-width: 0px; label: "First name"; text <=> root.first; read-only: root.lock-name; error: root.err-first; edited(_) => { root.err-first = ""; } }
         Field { horizontal-stretch: 1; preferred-width: 0px; label: "Last name"; text <=> root.last; read-only: root.lock-name; }
     }
@@ -129,7 +134,7 @@ component PatientForm inherits VerticalLayout {
         Seg { label: "Age in"; options: ["Years", "Months", "Days"]; locked: [root.lock-body, root.lock-body, root.lock-body]; index <=> root.age-type; }
     }
     if root.err-age != "": Text { text: root.err-age; color: Theme.red; font-size: 12px; font-weight: 600; wrap: word-wrap; }
-    Seg { label: "Gender"; options: ["Male", "Female", "Other"]; locked: [root.lock-body || root.lock-gender, root.lock-body || root.lock-gender, root.lock-body || root.lock-gender]; index <=> root.gender; }
+    Seg { label: root.title-sex >= 0 ? "Gender (set by the title: choose Auto to change it)" : "Gender"; options: ["Male", "Female", "Other"]; locked: [root.lock-body || root.lock-gender || (root.title-sex >= 0 && root.title-sex != 0), root.lock-body || root.lock-gender || (root.title-sex >= 0 && root.title-sex != 1), root.lock-body || root.lock-gender || root.title-sex >= 0]; index <=> root.gender; }
     HorizontalLayout { spacing: 10px;
         Field { horizontal-stretch: 1; preferred-width: 0px; label: "Phone"; text <=> root.phone; mono: true; }
         Field { horizontal-stretch: 1; preferred-width: 0px; label: "Email (optional)"; placeholder: "name@example.com"; text <=> root.email; error: root.err-email; edited(_) => { root.err-email = ""; } }
@@ -526,7 +531,7 @@ export component AppWindow inherits Window {
     property <float> bpveil: root.bp-shown ? 1 : 0;
     in-out property <string> test-query;
     in-out property <string> f-first; in-out property <string> f-last; in-out property <string> f-age;
-    in-out property <int> f-age-type: 0; in-out property <int> f-gender: 0;
+    in-out property <int> f-age-type: 0; in-out property <int> f-gender: 0; in-out property <string> f-title;
     in-out property <string> f-phone; in-out property <string> f-address; in-out property <string> f-email;
     in-out property <int> f-ref: 0; in-out property <string> f-doctor;
     in-out property <string> err-email; in-out property <string> err-doctor;
@@ -579,7 +584,7 @@ export component AppWindow inherits Window {
     in-out property <bool> ar-shown: false; in property <[ARow]> ar-rows;
     property <float> civeil: root.ci-shown ? 1 : 0;
     property <float> arveil: root.ar-shown ? 1 : 0;
-    in-out property <int> s-design: 0; in-out property <int> s-size: 2; in-out property <int> s-flagstyle: 0; in-out property <bool> s-approvedby: false; in-out property <bool> interp-global: false; callback toggle-interp-global(); in-out property <string> s-interp-pct: "100"; in-out property <string> te-interp-pct;
+    in-out property <int> s-design: 0; in-out property <string> s-size-pct: "100"; in-out property <int> s-flagstyle: 0; in-out property <bool> s-approvedby: false; in-out property <bool> interp-global: false; callback toggle-interp-global(); in-out property <string> s-interp-pct: "100"; in-out property <string> te-interp-pct;
     in property <[string]> unit-choices: ["g/dL", "mg/dL", "µg/dL", "g/L", "mg/L", "ng/mL", "pg/mL", "ng/dL", "%", "/µL", "/cumm", "lakhs/cumm", "million/µL", "million/cumm", "fL", "pg", "U/L", "IU/L", "mmol/L", "mEq/L", "µIU/mL", "mIU/L", "mm/hr", "seconds", "/HPF", "/LPF", "ratio", "mL", "cells/µL"];
     in property <[string]> choices;     // the options of the result line being picked (result sheet)
     // people
@@ -616,7 +621,7 @@ export component AppWindow inherits Window {
     property <float> eveil: root.edit-shown ? 1 : 0;
     animate eveil { duration: 240ms; easing: ease-out; }
     in-out property <string> e-first; in-out property <string> e-last; in-out property <string> e-age;
-    in-out property <int> e-age-type: 0; in-out property <int> e-gender: 0;
+    in-out property <int> e-age-type: 0; in-out property <int> e-gender: 0; in-out property <string> e-title;
     in-out property <string> e-phone; in-out property <string> e-email; in-out property <string> e-address;
     in-out property <int> e-ref: 0; in-out property <string> e-doctor;
     in-out property <string> err-e-first; in-out property <string> err-e-age; in-out property <string> err-e-address; in-out property <string> err-e-email; in-out property <string> err-e-doctor;
@@ -1166,7 +1171,7 @@ export component AppWindow inherits Window {
                                 if root.ai-patient-ready && root.f-linked == 0: Btn { text: "FILL FROM A PHOTO (AI)"; height: 32px; clicked => { root.ph-open(1); } }
                                 PatientForm {
                                     lock-name: root.f-linked != 0; lock-gender: root.f-linked != 0;
-                                    first <=> root.f-first; last <=> root.f-last; age <=> root.f-age; age-type <=> root.f-age-type; gender <=> root.f-gender;
+                                    first <=> root.f-first; last <=> root.f-last; age <=> root.f-age; age-type <=> root.f-age-type; gender <=> root.f-gender; title <=> root.f-title;
                                     phone <=> root.f-phone; email <=> root.f-email; address <=> root.f-address; ref-mode <=> root.f-ref; doctor <=> root.f-doctor;
                                     err-first <=> root.err-first; err-age <=> root.err-age; err-address <=> root.err-address; err-email <=> root.err-email; err-doctor <=> root.err-doctor;
                                     suggestions: root.doctor-suggestions;
@@ -1868,7 +1873,7 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                 }
-                                Seg { label: "Size of the printed results"; options: ["Smallest", "Smaller", "Normal", "Larger"]; index <=> root.s-size; }
+                                Field { label: "Size of the printed results, in % (100 = normal, from 70 to 200)"; text <=> root.s-size-pct; mono: true; numeric: true; }
                                 Seg { label: "High and low results"; options: ["High red, low blue", "Black bold"]; index <=> root.s-flagstyle; }
                                 Check { text: "Print \"Approved by\" and the doctor's name at the end of the report"; checked: root.s-approvedby; toggled(v) => { root.s-approvedby = v; } }
                                 Text { text: "The end-of-report line and the signature print at the bottom of the last page. If only they would spill onto an extra page, LabDesk makes the text a little smaller by itself."; font-size: 11px; color: Theme.muted; wrap: word-wrap; }
@@ -2822,7 +2827,7 @@ export component AppWindow inherits Window {
                         vertical-stretch: 1;
                         VerticalLayout { padding-right: 14px; padding-bottom: 8px;
                             PatientForm {
-                                first <=> root.e-first; last <=> root.e-last; age <=> root.e-age; age-type <=> root.e-age-type; gender <=> root.e-gender;
+                                first <=> root.e-first; last <=> root.e-last; age <=> root.e-age; age-type <=> root.e-age-type; gender <=> root.e-gender; title <=> root.e-title;
                                 phone <=> root.e-phone; email <=> root.e-email; address <=> root.e-address; ref-mode <=> root.e-ref; doctor <=> root.e-doctor;
                                 err-first <=> root.err-e-first; err-age <=> root.err-e-age; err-address <=> root.err-e-address; err-email <=> root.err-e-email; err-doctor <=> root.err-e-doctor;
                                 lock-name: root.e-lock-name; lock-body: root.e-lock-body; lock-ref: root.e-lock-ref;

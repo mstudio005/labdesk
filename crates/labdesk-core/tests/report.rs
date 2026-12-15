@@ -212,3 +212,20 @@ fn interpretation_is_printed_in_a_box_with_a_table_and_flags_have_colours() {
     assert!(off.pdf.len() < r.pdf.len());
     assert!(!prof.show_approved_by, "Approved by is off by default");
 }
+
+#[test]
+fn printed_text_size_is_a_free_percentage_up_to_200() {
+    let mut o = sample_order();
+    let base = o.tests.clone();
+    for i in 0..2 { for t in &base { let mut c = t.clone(); c.id += 10 * (i + 1); c.name = format!("{} {}", t.name, i + 2); o.tests.push(c); } }
+    let at = |pct: u8| render(&ReportInput { order: &o, profile: &Profile { text_size: pct, ..profile() }, letterhead: None, signature: None, use_letterhead: true }).unwrap().pages;
+    assert!(at(180) > at(100), "bigger text needs more pages: {} vs {}", at(180), at(100));
+    assert!(at(200) >= at(180));
+    // the lab can save any value from 70 to 200, and nothing outside it
+    let mut s = Store::open_in_memory().unwrap();
+    let a = admin();
+    s.save_profile(&a, &Profile { text_size: 175, ..profile() }).unwrap();
+    assert_eq!(s.profile().unwrap().text_size, 175);
+    s.save_profile(&a, &Profile { text_size: 250, ..profile() }).unwrap();
+    assert_eq!(s.profile().unwrap().text_size, 200);
+}

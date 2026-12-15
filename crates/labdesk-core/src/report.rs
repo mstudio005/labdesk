@@ -293,7 +293,7 @@ fn make_layout<'a>(input: &ReportInput<'a>) -> (Layout<'a>, f32) {
 /// Build the report at the lab's chosen text size. If the result would only spill its closing lines (end of report,
 /// signature) onto a second page, the text is made a little smaller until it fits on one page.
 fn build(input: &ReportInput) -> Result<(Vec<Vec<Op>>, String)> {
-    let base = (input.profile.text_size.clamp(70, 120) as f32) / 100.0;
+    let base = (input.profile.text_size.clamp(70, 200) as f32) / 100.0;
     let first = build_at(input, base)?;
     if !first.2 { return Ok((first.0, first.1)); }
     // only the closing block (signature) would land alone on an extra page: make everything a little smaller until it fits

@@ -673,7 +673,7 @@ impl Ctl {
             }
         }
         let new = NewOrder {
-            patient: NewPatient { designation: String::new(), first_name: ui.get_f_first().into(), last_name: ui.get_f_last().into(), age,
+            patient: NewPatient { designation: designation_of(&ui.get_f_title()), first_name: ui.get_f_first().into(), last_name: ui.get_f_last().into(), age,
                 age_type: ["Year", "Month", "Day"][(ui.get_f_age_type().clamp(0, 2)) as usize].into(), gender: ["Male", "Female", "Other"][(ui.get_f_gender().clamp(0, 2)) as usize].into(),
                 phone: ui.get_f_phone().into(), email: ui.get_f_email().into(), address: ui.get_f_address().into() },
             items: ids.iter().map(|id| OrderItem { test_id: *id, price_paise: None, discount_paise: 0 }).collect(),
@@ -1255,7 +1255,7 @@ impl Ctl {
         let st = self.st.borrow();
         let (p, lh, sig, n) = match (|| -> labdesk_core::Result<_> { Ok((st.store.profile()?, st.store.asset("letterhead")?, st.store.asset("signature")?, st.store.tests()?.len())) })() { Ok(v) => v, Err(_) => return };
         ui.set_s_name(p.name.as_str().into()); ui.set_s_address(p.address.as_str().into()); ui.set_s_phone(p.phone.as_str().into()); ui.set_s_email(p.email.as_str().into());
-        ui.set_s_signatory(p.signatory.as_str().into()); ui.set_s_qualification(p.qualification.as_str().into()); ui.set_s_design(p.header_design as i32); ui.set_s_flagstyle(p.flag_style.min(1) as i32); ui.set_s_approvedby(p.show_approved_by); ui.set_interp_global(p.interpretations_on); ui.set_s_interp_pct(p.interp_size.to_string().into()); ui.set_s_size(match p.text_size { ..=84 => 0, 85..=94 => 1, 95..=104 => 2, _ => 3 });
+        ui.set_s_signatory(p.signatory.as_str().into()); ui.set_s_qualification(p.qualification.as_str().into()); ui.set_s_design(p.header_design as i32); ui.set_s_flagstyle(p.flag_style.min(1) as i32); ui.set_s_approvedby(p.show_approved_by); ui.set_interp_global(p.interpretations_on); ui.set_s_interp_pct(p.interp_size.to_string().into()); ui.set_s_size_pct(p.text_size.to_string().into());
         let mm = |v: f32| if v.fract() == 0.0 { format!("{}", v as i32) } else { format!("{v}") };
         ui.set_s_top(mm(p.top_mm).into()); ui.set_s_bottom(mm(p.bottom_mm).into()); ui.set_s_left(mm(p.left_mm).into()); ui.set_s_right(mm(p.right_mm).into());
         ui.set_has_letterhead(lh.is_some()); ui.set_has_signature(sig.is_some());
@@ -1285,7 +1285,7 @@ impl Ctl {
         };
         let existing = match self.st.borrow().store.profile() { Ok(p) => p, Err(e) => return self.fail(e) };
         let p = Profile { name: ui.get_s_name().into(), address: ui.get_s_address().into(), phone: ui.get_s_phone().into(), email: ui.get_s_email().into(),
-            signatory: ui.get_s_signatory().into(), qualification: ui.get_s_qualification().into(), top_mm: top, bottom_mm: bottom, left_mm: left, right_mm: right, text_size: [80u8, 90, 100, 110][ui.get_s_size().clamp(0, 3) as usize], flag_style: ui.get_s_flagstyle().clamp(0, 1) as u8, show_approved_by: ui.get_s_approvedby(), interp_size: ui.get_s_interp_pct().trim().parse::<u16>().map_or(100, |v| v.clamp(60, 180)), ..existing };
+            signatory: ui.get_s_signatory().into(), qualification: ui.get_s_qualification().into(), top_mm: top, bottom_mm: bottom, left_mm: left, right_mm: right, text_size: ui.get_s_size_pct().trim().parse::<u16>().map_or(100, |v| v.clamp(70, 200)) as u8, flag_style: ui.get_s_flagstyle().clamp(0, 1) as u8, show_approved_by: ui.get_s_approvedby(), interp_size: ui.get_s_interp_pct().trim().parse::<u16>().map_or(100, |v| v.clamp(60, 180)), ..existing };
         let actor = self.actor();
         let result = self.st.borrow_mut().store.save_profile(&actor, &p);
         match result { Ok(()) => { self.toast("Saved", false); self.refresh_home(); } Err(e) => self.fail(e) }
@@ -2241,6 +2241,7 @@ impl Ctl {
         for f in [AppWindow::set_err_e_first, AppWindow::set_err_e_age, AppWindow::set_err_e_address, AppWindow::set_err_e_email, AppWindow::set_err_e_doctor] { f(&ui, "".into()); }
         ui.set_e_first(p.first_name.as_str().into()); ui.set_e_last(p.last_name.as_str().into()); ui.set_e_age(num_text(Some(p.age)));
         ui.set_e_age_type(["Year", "Month", "Day"].iter().position(|x| *x == p.age_type).unwrap_or(0) as i32);
+        ui.set_e_title(title_of(&p.designation).into());
         ui.set_e_gender(["Male", "Female", "Other"].iter().position(|x| *x == p.gender).unwrap_or(0) as i32);
         ui.set_e_phone(p.phone.as_str().into()); ui.set_e_email(p.email.as_str().into()); ui.set_e_address(p.address.as_str().into());
         ui.set_e_ref(if o.referral_name.is_empty() { 0 } else { 1 }); ui.set_e_doctor(o.referral_name.as_str().into());
@@ -2267,7 +2268,7 @@ impl Ctl {
         if bad { return; }
         let gender: String = ["Male", "Female", "Other"][ui.get_e_gender().clamp(0, 2) as usize].into();
         let new = NewPatient {
-            designation: if gender == o.patient.gender { o.patient.designation.clone() } else { String::new() },
+            designation: designation_of(&ui.get_e_title()),
             first_name: ui.get_e_first().into(), last_name: ui.get_e_last().into(), age: age.unwrap_or(0.0),
             age_type: ["Year", "Month", "Day"][ui.get_e_age_type().clamp(0, 2) as usize].into(), gender,
             phone: ui.get_e_phone().into(), email: ui.get_e_email().into(), address: ui.get_e_address().into(),
@@ -2544,6 +2545,7 @@ impl Ctl {
         ui.set_f_first(p.first_name.as_str().into()); ui.set_f_last(p.last_name.as_str().into());
         ui.set_f_age(format!("{}", p.age).into());
         ui.set_f_age_type(match p.age_type.as_str() { "Month" => 1, "Day" => 2, _ => 0 });
+        ui.set_f_title(title_of(&p.designation).into());
         ui.set_f_gender(match p.gender.as_str() { "Female" => 1, "Other" => 2, _ => 0 });
         ui.set_f_phone(p.phone.as_str().into()); ui.set_f_email(p.email.as_str().into()); ui.set_f_address(p.address.as_str().into());
         for e in [AppWindow::set_err_first as fn(&AppWindow, SharedString), AppWindow::set_err_age, AppWindow::set_err_address, AppWindow::set_err_email] { e(&ui, "".into()); }
@@ -2560,7 +2562,7 @@ impl Ctl {
         let ui = self.ui();
         self.clear_link();
         for s in [AppWindow::set_f_first as fn(&AppWindow, SharedString), AppWindow::set_f_last, AppWindow::set_f_age, AppWindow::set_f_phone, AppWindow::set_f_email, AppWindow::set_f_address] { s(&ui, "".into()); }
-        ui.set_f_age_type(0); ui.set_f_gender(0);
+        ui.set_f_age_type(0); ui.set_f_gender(0); ui.set_f_title("".into());
     }
     fn clear_link(&self) {
         let ui = self.ui();
@@ -3076,3 +3078,10 @@ impl Ctl {
 
 /// 150 or 150.50, the way the "Paid now" box wants it.
 fn plain_rupees(paise: i64) -> String { if paise % 100 == 0 { format!("{}", paise / 100) } else { format!("{}.{:02}", paise / 100, paise % 100) } }
+
+/// The titles a patient can have: what the screen shows, and what is stored and printed.
+const TITLES: [(&str, &str); 10] = [("Mr", "MR."), ("Master", "MASTER"), ("Shri", "SHRI"), ("Dr", "DR."), ("Baby", "BABY"),
+    ("Mrs", "MRS."), ("Miss", "MISS"), ("Ms", "MS."), ("Smt", "SMT."), ("Kumari", "KUMARI")];
+/// "" (Auto: LabDesk picks Mr or Ms from the gender) or the printed form of the chosen title.
+fn designation_of(shown: &str) -> String { TITLES.iter().find(|(s, _)| *s == shown).map_or(String::new(), |(_, d)| d.to_string()) }
+fn title_of(stored: &str) -> &'static str { TITLES.iter().find(|(_, d)| d.eq_ignore_ascii_case(stored.trim())).map_or("", |(s, _)| *s) }
