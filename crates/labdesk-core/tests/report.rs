@@ -229,3 +229,21 @@ fn printed_text_size_is_a_free_percentage_up_to_200() {
     s.save_profile(&a, &Profile { text_size: 250, ..profile() }).unwrap();
     assert_eq!(s.profile().unwrap().text_size, 200);
 }
+
+#[test]
+fn the_method_prints_by_the_lab_setting_the_test_setting_and_never_for_blood_counts_by_default() {
+    use labdesk_core::report::method_on;
+    let mut o = sample_order();
+    let mut t = o.tests[0].clone();
+    let p = Profile { show_method: true, ..profile() };
+    t.name = "Liver Function Test".into();
+    assert!(method_on(&p, &t));
+    assert!(!method_on(&Profile { show_method: false, ..p.clone() }, &t), "the lab switched it off");
+    t.config.method_mode = 1; assert!(method_on(&Profile { show_method: false, ..p.clone() }, &t), "this test says always");
+    t.config.method_mode = 2; assert!(!method_on(&p, &t), "this test says never");
+    t.config.method_mode = 0; t.name = "CBC".into();
+    assert!(!method_on(&p, &t), "blood counts leave it out");
+    t.name = "Complete Blood Count".into(); assert!(!method_on(&p, &t));
+    t.config.method_mode = 1; assert!(method_on(&p, &t), "unless the test says always");
+    o.tests[0] = t;
+}

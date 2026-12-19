@@ -1255,7 +1255,7 @@ impl Ctl {
         let st = self.st.borrow();
         let (p, lh, sig, n) = match (|| -> labdesk_core::Result<_> { Ok((st.store.profile()?, st.store.asset("letterhead")?, st.store.asset("signature")?, st.store.tests()?.len())) })() { Ok(v) => v, Err(_) => return };
         ui.set_s_name(p.name.as_str().into()); ui.set_s_address(p.address.as_str().into()); ui.set_s_phone(p.phone.as_str().into()); ui.set_s_email(p.email.as_str().into());
-        ui.set_s_signatory(p.signatory.as_str().into()); ui.set_s_qualification(p.qualification.as_str().into()); ui.set_s_design(p.header_design as i32); ui.set_s_flagstyle(p.flag_style.min(1) as i32); ui.set_s_approvedby(p.show_approved_by); ui.set_interp_global(p.interpretations_on); ui.set_s_interp_pct(p.interp_size.to_string().into()); ui.set_s_size_pct(p.text_size.to_string().into());
+        ui.set_s_signatory(p.signatory.as_str().into()); ui.set_s_qualification(p.qualification.as_str().into()); ui.set_s_design(p.header_design as i32); ui.set_s_flagstyle(p.flag_style.min(1) as i32); ui.set_s_approvedby(p.show_approved_by); ui.set_s_showmethod(p.show_method); ui.set_interp_global(p.interpretations_on); ui.set_s_interp_pct(p.interp_size.to_string().into()); ui.set_s_size_pct(p.text_size.to_string().into());
         let mm = |v: f32| if v.fract() == 0.0 { format!("{}", v as i32) } else { format!("{v}") };
         ui.set_s_top(mm(p.top_mm).into()); ui.set_s_bottom(mm(p.bottom_mm).into()); ui.set_s_left(mm(p.left_mm).into()); ui.set_s_right(mm(p.right_mm).into());
         ui.set_has_letterhead(lh.is_some()); ui.set_has_signature(sig.is_some());
@@ -1285,7 +1285,7 @@ impl Ctl {
         };
         let existing = match self.st.borrow().store.profile() { Ok(p) => p, Err(e) => return self.fail(e) };
         let p = Profile { name: ui.get_s_name().into(), address: ui.get_s_address().into(), phone: ui.get_s_phone().into(), email: ui.get_s_email().into(),
-            signatory: ui.get_s_signatory().into(), qualification: ui.get_s_qualification().into(), top_mm: top, bottom_mm: bottom, left_mm: left, right_mm: right, text_size: ui.get_s_size_pct().trim().parse::<u16>().map_or(100, |v| v.clamp(70, 200)) as u8, flag_style: ui.get_s_flagstyle().clamp(0, 1) as u8, show_approved_by: ui.get_s_approvedby(), interp_size: ui.get_s_interp_pct().trim().parse::<u16>().map_or(100, |v| v.clamp(60, 180)), ..existing };
+            signatory: ui.get_s_signatory().into(), qualification: ui.get_s_qualification().into(), top_mm: top, bottom_mm: bottom, left_mm: left, right_mm: right, text_size: ui.get_s_size_pct().trim().parse::<u16>().map_or(100, |v| v.clamp(70, 200)) as u8, flag_style: ui.get_s_flagstyle().clamp(0, 1) as u8, show_approved_by: ui.get_s_approvedby(), show_method: ui.get_s_showmethod(), interp_size: ui.get_s_interp_pct().trim().parse::<u16>().map_or(100, |v| v.clamp(60, 180)), ..existing };
         let actor = self.actor();
         let result = self.st.borrow_mut().store.save_profile(&actor, &p);
         match result { Ok(()) => { self.toast("Saved", false); self.refresh_home(); } Err(e) => self.fail(e) }
@@ -2021,7 +2021,7 @@ impl Ctl {
         ui.set_te_color(c.sample_color.as_str().into()); ui.set_te_suffix(c.barcode_suffix.as_str().into());
         ui.set_te_labid(if c.labdesk_id.is_empty() { c.extra.get("source_id").and_then(|v| v.as_str()).unwrap_or("") } else { c.labdesk_id.as_str() }.into());
         ui.set_te_lmp(c.lmp_required); ui.set_te_idreq(c.id_required); ui.set_te_consent(c.consent_form); ui.set_te_species(c.species);
-        ui.set_te_interp(if c.hide_interpretation { 2 } else if c.show_interpretation { 1 } else { 0 }); ui.set_te_interp_pct(if c.interp_size == 0 { String::new() } else { c.interp_size.to_string() }.into()); ui.set_te_billing(c.only_billing); ui.set_te_nextpage(c.start_next_page); ui.set_te_precol(c.pre_collection.as_str().into());
+        ui.set_te_method(c.method_mode.min(2) as i32); ui.set_te_interp(if c.hide_interpretation { 2 } else if c.show_interpretation { 1 } else { 0 }); ui.set_te_interp_pct(if c.interp_size == 0 { String::new() } else { c.interp_size.to_string() }.into()); ui.set_te_billing(c.only_billing); ui.set_te_nextpage(c.start_next_page); ui.set_te_precol(c.pre_collection.as_str().into());
         ui.set_te_copy_q("".into());
         self.st.borrow().copy_model.set_vec(vec![]);
         { let mut st = self.st.borrow_mut(); st.tp = c.parameters.clone(); st.sel = vec![false; c.parameters.len()]; st.interp_plain = labdesk_core::report::strip_html(&c.interpretation); st.te_cfg = c.clone(); }
@@ -2141,7 +2141,7 @@ impl Ctl {
         cfg.test_type = ui.get_te_type().to_string(); cfg.sample_color = ui.get_te_color().trim().to_string(); cfg.barcode_suffix = ui.get_te_suffix().trim().to_string();
         cfg.labdesk_id = ui.get_te_labid().trim().to_string();
         cfg.lmp_required = ui.get_te_lmp(); cfg.id_required = ui.get_te_idreq(); cfg.consent_form = ui.get_te_consent(); cfg.species = ui.get_te_species();
-        cfg.interp_size = ui.get_te_interp_pct().trim().parse::<u16>().map_or(0, |v| v.clamp(60, 180)); cfg.show_interpretation = ui.get_te_interp() == 1; cfg.hide_interpretation = ui.get_te_interp() == 2; cfg.only_billing = ui.get_te_billing(); cfg.start_next_page = ui.get_te_nextpage();
+        cfg.method_mode = ui.get_te_method().clamp(0, 2) as u8; cfg.interp_size = ui.get_te_interp_pct().trim().parse::<u16>().map_or(0, |v| v.clamp(60, 180)); cfg.show_interpretation = ui.get_te_interp() == 1; cfg.hide_interpretation = ui.get_te_interp() == 2; cfg.only_billing = ui.get_te_billing(); cfg.start_next_page = ui.get_te_nextpage();
         Some(TestDef { id: base.as_ref().map_or(0, |b| b.id), code, name, department: dept, sample: ui.get_te_sample().trim().to_string(), price_paise: price.unwrap_or(0), disabled: ui.get_te_state() == 1, config: cfg })
     }
     fn te_save(&self) {
@@ -3080,8 +3080,7 @@ impl Ctl {
 fn plain_rupees(paise: i64) -> String { if paise % 100 == 0 { format!("{}", paise / 100) } else { format!("{}.{:02}", paise / 100, paise % 100) } }
 
 /// The titles a patient can have: what the screen shows, and what is stored and printed.
-const TITLES: [(&str, &str); 10] = [("Mr", "MR."), ("Master", "MASTER"), ("Shri", "SHRI"), ("Dr", "DR."), ("Baby", "BABY"),
-    ("Mrs", "MRS."), ("Miss", "MISS"), ("Ms", "MS."), ("Smt", "SMT."), ("Kumari", "KUMARI")];
+const TITLES: [(&str, &str); 6] = [("Mr", "MR."), ("Mrs", "MRS."), ("Miss", "MISS"), ("Master", "MASTER"), ("Dr", "DR."), ("Baby", "BABY")];
 /// "" (Auto: LabDesk picks Mr or Ms from the gender) or the printed form of the chosen title.
 fn designation_of(shown: &str) -> String { TITLES.iter().find(|(s, _)| *s == shown).map_or(String::new(), |(_, d)| d.to_string()) }
 fn title_of(stored: &str) -> &'static str { TITLES.iter().find(|(_, d)| d.eq_ignore_ascii_case(stored.trim())).map_or("", |(s, _)| *s) }

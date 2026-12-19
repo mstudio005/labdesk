@@ -88,6 +88,8 @@ pub struct TestConfig {
     #[serde(default)] pub show_interpretation: bool,
     /// This test never prints its interpretation, even when the lab prints interpretations everywhere.
     #[serde(default)] pub hide_interpretation: bool,
+    /// Print the method under the test names: 0 = as the lab decides, 1 = always, 2 = never.
+    #[serde(default)] pub method_mode: u8,
     /// How big this test's interpretation prints, in percent (0 = use the lab's size).
     #[serde(default)] pub interp_size: u16,
     #[serde(default = "both")] pub gender: String,
@@ -299,11 +301,13 @@ pub struct Profile {
     pub interpretations_on: bool,
     /// Size of printed interpretations in percent (100 = normal).
     pub interp_size: u16,
+    /// Print the method under the test names (a test can still choose always or never). Blood counts never print it unless asked.
+    pub show_method: bool,
 }
 impl Default for Profile {
     fn default() -> Self {
         Self { name: String::new(), address: String::new(), phone: String::new(), email: String::new(), signatory: String::new(),
-            qualification: String::new(), ending_line: "~~ End of report ~~".into(), top_mm: 42.0, bottom_mm: 28.0, left_mm: 15.0, right_mm: 15.0, header_design: 0, text_size: 100, flag_style: 0, show_approved_by: false, interpretations_on: false, interp_size: 100 }
+            qualification: String::new(), ending_line: "~~ End of report ~~".into(), top_mm: 42.0, bottom_mm: 28.0, left_mm: 15.0, right_mm: 15.0, header_design: 0, text_size: 100, flag_style: 0, show_approved_by: false, interpretations_on: false, interp_size: 100, show_method: true }
     }
 }
 

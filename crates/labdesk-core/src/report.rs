@@ -92,7 +92,7 @@ pub fn qr_text(p: &Profile, o: &Order, reported: &str, code: &str) -> String {
     let tests = approved.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", ");
     let mut abnormal: Vec<String> = Vec::new();
     for t in &approved {
-        for r in rows_for(t, &o.patient).iter().filter(|r| !r.title && !r.flag.is_empty()) {
+        for r in rows_for(t, &o.patient, false).iter().filter(|r| !r.title && !r.flag.is_empty()) {
             abnormal.push(format!("{} {} {} ({})", r.name, r.value, r.unit, if r.flag == "Critical" { "CRITICAL" } else { r.flag.as_str() }).split_whitespace().collect::<Vec<_>>().join(" "));
         }
     }
@@ -204,23 +204,42 @@ impl<'a> Layout<'a> {
     }
 }
 
-struct Row { name: String, value: String, flag: String, unit: String, range: String, title: bool }
+struct Row { name: String, method: String, value: String, flag: String, unit: String, range: String, title: bool }
 
-fn rows_for(t: &OrderTest, patient: &Patient) -> Vec<Row> {
+/// Whether the method prints under this test's names: the test's own choice wins, otherwise the lab's. Blood counts
+/// (analyzer graphs, or CBC / complete blood count in the name) leave it out unless the test says "always".
+pub fn method_on(p: &Profile, t: &OrderTest) -> bool {
+    match t.config.method_mode {
+        1 => true,
+        2 => false,
+        _ => {
+            let n = t.name.to_lowercase();
+            let blood_count = t.machine.as_ref().is_some_and(|m| !m.histograms.is_empty()) || n.contains("cbc") || n.contains("complete blood count") || n.contains("haemogram") || n.contains("hemogram");
+            p.show_method && !blood_count
+        }
+    }
+}
+
+fn rows_for(t: &OrderTest, patient: &Patient, with_method: bool) -> Vec<Row> {
     let mut out: Vec<Row> = Vec::new();
     for p in t.config.parameters.iter().filter(|p| !p.hidden) {
         if p.field == "Rich Text" { continue; }
-        if p.field == "Title" { out.push(Row { name: p.name.clone(), value: String::new(), flag: String::new(), unit: String::new(), range: String::new(), title: true }); continue; }
+        if p.field == "Title" { out.push(Row { name: p.name.clone(), method: String::new(), value: String::new(), flag: String::new(), unit: String::new(), range: String::new(), title: true }); continue; }
         let Some(r) = t.results.iter().find(|r| r.parameter_id == p.id).filter(|r| !r.value.trim().is_empty()) else { continue };
         // a result saved before its range could be read has no flag stored: work it out again from the saved test settings
         let flag = if r.flag.is_empty() { crate::calc::flag_for(p, &r.value, patient).to_string() } else { r.flag.clone() };
-        out.push(Row { name: p.name.clone(), value: r.value.clone(), flag, unit: p.unit.clone(), range: result_range(p, r.range_text.as_deref(), patient), title: false });
+        out.push(Row { name: p.name.clone(), method: if with_method { p.method.trim().to_string() } else { String::new() }, value: r.value.clone(), flag, unit: p.unit.clone(), range: result_range(p, r.range_text.as_deref(), patient), title: false });
     }
     // drop section titles that have nothing under them
     let keep: Vec<bool> = (0..out.len()).map(|i| !out[i].title || out.get(i + 1).is_some_and(|n| !n.title)).collect();
     let mut k = keep.into_iter();
     out.retain(|_| k.next().unwrap_or(true));
     out
+}
+
+/// "Method: Diazo" under the test name, in small grey letters. No lines at all when the test has no method.
+fn method_lines(m: &Metrics, method: &str, w: f32, k: f32) -> Vec<String> {
+    if method.trim().is_empty() { vec![] } else { m.wrap(&format!("Method: {}", method.trim()), w, 7.4 * k, false) }
 }
 
 /// Names of the eight patient-box designs, in the order shown in Settings.
@@ -293,17 +312,10 @@ fn make_layout<'a>(input: &ReportInput<'a>) -> (Layout<'a>, f32) {
 /// Build the report at the lab's chosen text size. If the result would only spill its closing lines (end of report,
 /// signature) onto a second page, the text is made a little smaller until it fits on one page.
 fn build(input: &ReportInput) -> Result<(Vec<Vec<Op>>, String)> {
-    let base = (input.profile.text_size.clamp(70, 200) as f32) / 100.0;
-    let first = build_at(input, base)?;
-    if !first.2 { return Ok((first.0, first.1)); }
-    // only the closing block (signature) would land alone on an extra page: make everything a little smaller until it fits
-    for step in [0.96f32, 0.92, 0.88, 0.84, 0.80, 0.76, 0.72] {
-        let k = base * step;
-        if k < 0.62 { break; }
-        let t = build_at(input, k)?;
-        if !t.2 { return Ok((t.0, t.1)); }
-    }
-    Ok((first.0, first.1))
+    // The size of the results is whatever the lab set. Nothing else (a long interpretation, say) changes it.
+    let k = (input.profile.text_size.clamp(70, 200) as f32) / 100.0;
+    let r = build_at(input, k)?;
+    Ok((r.0, r.1))
 }
 
 /// The third value is true when the closing block (end line, signature) had to start a new page of its own.
@@ -328,7 +340,7 @@ fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String, bool)>
     let mut last_dept = String::new();
     let mut printed_any = false;
     for t in &approved {
-        let rows = rows_for(t, &o.patient);
+        let rows = rows_for(t, &o.patient, method_on(p, t));
         if rows.is_empty() { continue; }
         // a result that came from the analyzer is printed like the analyzer's own report: table on the left, the three graphs on the right
         let graphs = t.machine.as_ref().filter(|m| !m.histograms.is_empty());
@@ -342,13 +354,14 @@ fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String, bool)>
                 if r.title { h += 19.0 * k; continue; }
                 let flagged = !r.flag.is_empty() && r.flag != "A";
                 let val_w = cols[2] - cols[1] - 8.0 - if flagged { 26.0 } else { 0.0 };
-                let n = l.m.wrap(&r.name, cols[1] - 10.0, 9.5 * k, false).len().max(l.m.wrap(&r.value, val_w, 9.5 * k, flagged).len()).max(l.m.wrap(&r.range, cwt - cols[3] - 8.0, 8.8 * k, false).len());
-                h += n as f32 * 12.0 * k + 6.0 * k;
+                let name_h = l.m.wrap(&r.name, cols[1] - 10.0, 9.5 * k, false).len() as f32 * 12.0 * k + method_lines(&l.m, &r.method, cols[1] - 10.0, k).len() as f32 * 9.5 * k;
+                let n = l.m.wrap(&r.value, val_w, 9.5 * k, flagged).len().max(l.m.wrap(&r.range, cwt - cols[3] - 8.0, 8.8 * k, false).len());
+                h += name_h.max(n as f32 * 12.0 * k) + 6.0 * k;
             }
             if graphs.is_some() { h = h.max(3.0 * 92.0 * k + 2.0 * 22.0 * k + 60.0); }
             let note = t.config.comment.trim();
             if !note.is_empty() { h += 11.0 * (l.m.wrap(&format!("Note: {note}"), cw - 8.0, 8.5, false).len() as f32) + 4.0; }
-            if interp_on(p, &t.config) { let i = html_to_interp(&t.config.interpretation); if !i.trim().is_empty() { h += interp_height(&l.m, &parse_interp(&i), cw, interp_scale(p, &t.config) * k.min(1.0)); } }
+            if interp_on(p, &t.config) { let i = html_to_interp(&t.config.interpretation); if !i.trim().is_empty() { h += interp_height(&l.m, &parse_interp(&i), cw, interp_scale(p, &t.config)); } }
             h
         };
         let fresh_room = l.bottom - l.top - if l.header == Header::Text { 70.0 } else { 0.0 };
@@ -396,14 +409,16 @@ fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String, bool)>
             let name_lines = l.m.wrap(&r.name, name_w, 9.5 * k, false);
             let val_lines = l.m.wrap(&r.value, val_w, 9.5 * k, flagged);
             let range_lines = l.m.wrap(&r.range, cwt - cols[3] - 8.0, 8.8 * k, false);
-            let n = name_lines.len().max(val_lines.len()).max(range_lines.len());
             let lh = 12.0 * k;
-            let h = n as f32 * lh + 6.0 * k;
+            let method_ls = method_lines(&l.m, &r.method, name_w, k);
+            let name_h = name_lines.len() as f32 * lh + method_ls.len() as f32 * 9.5 * k;
+            let h = name_h.max(val_lines.len().max(range_lines.len()) as f32 * lh) + 6.0 * k;
             if l.need(h) { heading(&mut l, true); }
             if flagged { let ty = l.y - 1.0; rect_fill(&mut l, left, ty, tr - left, h - 0.5, match r.flag.as_str() { "Critical" => (251, 228, 226), "A" => (255, 244, 150), _ => (252, 241, 226) }); }
             let y0 = l.y + 12.0 * k;
             let big = graphs.is_some() && matches!(r.name.as_str(), "WBC" | "RBC" | "HGB" | "PLT");
             for (i, s) in name_lines.iter().enumerate() { l.text(left + 4.0, y0 + i as f32 * lh, s.clone(), if big { 10.5 * k } else { 9.5 * k }, big, INK, Align::Left); }
+            for (i, s) in method_ls.iter().enumerate() { l.text(left + 4.0, y0 + name_lines.len() as f32 * lh - 2.0 * k + i as f32 * 9.5 * k, s.clone(), 7.4 * k, false, MUTED, Align::Left); }
             let color = match r.flag.as_str() { "Critical" => RED, "H" if p.flag_style == 0 => RED, "L" if p.flag_style == 0 => BLUE, _ => INK };
             for (i, s) in val_lines.iter().enumerate() { l.text(left + cols[1] + 4.0, y0 + i as f32 * lh, s.clone(), 9.5 * k, flagged, color, Align::Left); }
             if flagged && r.flag != "A" {
@@ -428,7 +443,7 @@ fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String, bool)>
         }
         if interp_on(p, &t.config) {
             let text = html_to_interp(&t.config.interpretation);
-            if !text.trim().is_empty() { draw_interp(&mut l, &parse_interp(&text), left, tr.max(right), cw, interp_scale(p, &t.config) * k.min(1.0)); }
+            if !text.trim().is_empty() { draw_interp(&mut l, &parse_interp(&text), left, tr.max(right), cw, interp_scale(p, &t.config)); }
         }
         l.y += 14.0 * k;
         printed_any = true;
@@ -449,22 +464,37 @@ fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String, bool)>
     // ---- end of report + signature ----
     let sig_dims = input.signature.and_then(|b| image::ImageReader::new(std::io::Cursor::new(b)).with_guessed_format().ok()?.into_dimensions().ok());
     let (sw, sh) = sig_dims.map_or((0.0, 0.0), |(w, h)| { let k = (120.0 / w as f32).min(46.0 / h as f32); (w as f32 * k, h as f32 * k) });
-    // The closing block sits at the BOTTOM of the last page, just above the footer line: the end-of-report line last,
-    // the signature above it. It asks for room as one piece, so it never ends up alone on a page of its own unless it must.
+    // The closing block (signature, name, end-of-report line) follows the last result directly. If it does not fit under the
+    // last line it is made more compact step by step (smaller signature, name on one line); only when even that does not fit
+    // does it go to a new page.
     let has_end = !p.ending_line.trim().is_empty();
-    let end_h = if has_end { 20.0 } else { 0.0 };
     let verified: Vec<String> = { let mut v: Vec<String> = approved.iter().filter_map(|t| t.approved_by_name.clone()).collect(); v.sort(); v.dedup(); v };
-    let block_h = sh.max(26.0) + 30.0;
-    let spilled = l.need(end_h + block_h + 6.0);
-    if spilled { l.y = l.top; }
-    let sy = l.bottom - end_h - block_h;
-    if p.show_approved_by && !verified.is_empty() { l.text(left, sy + 12.0, format!("Approved by: {}", verified.join(", ")), 8.0, false, MUTED, Align::Left); }
-    let sig_y = sy + sh.max(26.0);
-    if sh > 0.0 { l.ops().push(Op::Sig { x: right - sw, y: sy, w: sw, h: sh }); }
-    if !p.signatory.trim().is_empty() { l.text(right, sig_y + 12.0, p.signatory.clone(), 10.0, true, INK, Align::Right); }
-    if !p.qualification.trim().is_empty() { l.text(right, sig_y + 24.0, p.qualification.clone(), 8.5, false, MUTED, Align::Right); }
-    if has_end { let y = l.bottom - 4.0; l.text((left + right) / 2.0, y, p.ending_line.clone(), 8.5, false, MUTED, Align::Center); }
-    l.y = l.bottom;
+    let (name, qual) = (p.signatory.trim(), p.qualification.trim());
+    // (signature scale, names on two lines, height of the end line)
+    let tiers: [(f32, bool, f32); 4] = [(1.0, true, 20.0), (0.6, true, 17.0), (0.4, false, 15.0), (0.0, false, 14.0)];
+    let size = |t: (f32, bool, f32)| -> (f32, f32, f32) {
+        let sig = if sh > 0.0 { sh * t.0 } else { 0.0 };
+        let names = if t.1 { (if name.is_empty() { 0.0 } else { 12.0 }) + (if qual.is_empty() { 0.0 } else { 12.0 }) } else if name.is_empty() && qual.is_empty() { 0.0 } else { 12.0 };
+        (sig, names, if has_end { t.2 } else { 0.0 })
+    };
+    let total = |t: (f32, bool, f32)| { let (a, b, c) = size(t); 8.0 + a + b + c + 4.0 };
+    let (tier, spilled) = match tiers.iter().copied().find(|t| l.y + total(*t) <= l.bottom) { Some(t) => (t, false), None => { l.new_page(); (tiers[0], true) } };
+    let (sig_h, names_h, end_h) = size(tier);
+    let y0 = l.y + 8.0;
+    let f = tier.0;
+    if sh > 0.0 && f > 0.0 { l.ops().push(Op::Sig { x: right - sw * f, y: y0, w: sw * f, h: sig_h }); }
+    let ny = y0 + sig_h;
+    if tier.1 {
+        let mut yy = ny + 11.0;
+        if !name.is_empty() { l.text(right, yy, name.to_string(), 10.0, true, INK, Align::Right); yy += 12.0; }
+        if !qual.is_empty() { l.text(right, yy, qual.to_string(), 8.5, false, MUTED, Align::Right); }
+    } else if !name.is_empty() || !qual.is_empty() {
+        let one = [name, qual].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(", ");
+        l.text(right, ny + 10.0, one, 9.0, true, INK, Align::Right);
+    }
+    if p.show_approved_by && !verified.is_empty() { l.text(left, ny + 10.0, format!("Approved by: {}", verified.join(", ")), 8.0, false, MUTED, Align::Left); }
+    if has_end { let y = ny + names_h + end_h - 4.0; l.text((left + right) / 2.0, y, p.ending_line.clone(), 8.5, false, MUTED, Align::Center); }
+    l.y = y0 + sig_h + names_h + end_h + 4.0;
 
     // ---- footer on every page ----
     let total = l.pages.len();

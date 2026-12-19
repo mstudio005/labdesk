@@ -15,6 +15,7 @@ fn main() {
         let base = order.tests.clone();
         for i in 0..5 { for t in &base { let mut c = t.clone(); c.id += 10 * (i + 1); c.name = format!("{} {}", t.name, i + 2); order.tests.push(c); } }
     }
+    if let Some(m) = std::env::var_os("METHOD") { for t in order.tests.iter_mut() { for p in t.config.parameters.iter_mut() { p.method = m.to_string_lossy().into(); } } }
     if let Some(f) = std::env::var_os("HTMLINTERP") {
         let t = &mut order.tests[0];
         t.config.interpretation = std::fs::read_to_string(f).unwrap();

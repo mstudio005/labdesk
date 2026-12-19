@@ -114,8 +114,8 @@ component PatientForm inherits VerticalLayout {
     in-out property <string> first; in-out property <string> last; in-out property <string> age;
     in-out property <int> age-type: 0; in-out property <int> gender: 0; in-out property <string> title;
     // -1: the title fits any gender; 0 or 1: the title is for men or for women only, so it fixes the gender
-    property <int> title-sex: (root.title == "Mr" || root.title == "Master" || root.title == "Shri") ? 0 : (root.title == "Mrs" || root.title == "Miss" || root.title == "Ms" || root.title == "Smt" || root.title == "Kumari") ? 1 : -1;
-    property <[string]> title-options: root.gender == 0 ? ["Auto", "Mr", "Master", "Shri", "Dr", "Baby"] : root.gender == 1 ? ["Auto", "Mrs", "Miss", "Ms", "Smt", "Kumari", "Dr", "Baby"] : ["Auto", "Dr", "Baby"];
+    property <int> title-sex: (root.title == "Mr" || root.title == "Master") ? 0 : (root.title == "Mrs" || root.title == "Miss") ? 1 : -1;
+    property <[string]> title-options: ["Auto", "Mr", "Mrs", "Miss", "Master", "Dr", "Baby"];
     in-out property <string> phone; in-out property <string> email; in-out property <string> address;
     in-out property <int> ref-mode: 0; in-out property <string> doctor;
     in-out property <string> err-first; in-out property <string> err-age; in-out property <string> err-address; in-out property <string> err-email; in-out property <string> err-doctor;
@@ -125,7 +125,7 @@ component PatientForm inherits VerticalLayout {
     spacing: 12px; alignment: start;
     HorizontalLayout { spacing: 10px;
         VerticalLayout { width: 112px; spacing: 4px; Micro { text: "TITLE"; } Pick { options: root.title-options; text: root.title == "" ? "Auto" : root.title; enabled: !root.lock-name; menu-width: 130px;
-            picked(t) => { root.title = t == "Auto" ? "" : t; if (t == "Mr" || t == "Master" || t == "Shri") { root.gender = 0; } else if (t == "Mrs" || t == "Miss" || t == "Ms" || t == "Smt" || t == "Kumari") { root.gender = 1; } } } }
+            picked(t) => { root.title = t == "Auto" ? "" : t; if (t == "Mr" || t == "Master") { root.gender = 0; } else if (t == "Mrs" || t == "Miss") { root.gender = 1; } } } }
         Field { horizontal-stretch: 1; preferred-width: 0px; label: "First name"; text <=> root.first; read-only: root.lock-name; error: root.err-first; edited(_) => { root.err-first = ""; } }
         Field { horizontal-stretch: 1; preferred-width: 0px; label: "Last name"; text <=> root.last; read-only: root.lock-name; }
     }
@@ -570,7 +570,7 @@ export component AppWindow inherits Window {
     in-out property <string> te-copy-q;
     in-out property <string> te-type: "Default"; in-out property <int> te-gender: 2;
     in-out property <string> te-color; in-out property <string> te-suffix; in-out property <string> te-labid; in-out property <string> te-precol;
-    in-out property <bool> te-lmp; in-out property <bool> te-idreq; in-out property <bool> te-consent; in-out property <int> te-interp; in-out property <bool> te-billing; in-out property <bool> te-nextpage; in-out property <bool> te-species;
+    in-out property <bool> te-lmp; in-out property <bool> te-idreq; in-out property <bool> te-consent; in-out property <int> te-interp; in-out property <int> te-method; in-out property <bool> te-billing; in-out property <bool> te-nextpage; in-out property <bool> te-species;
     // the add / change a field panel
     in-out property <int> fp-idx: -1; in-out property <int> fp-kind: 0;
     in-out property <string> fp-name; in-out property <string> fp-method; in-out property <string> fp-code; in-out property <string> fp-field: "Numeric"; in-out property <string> fp-unit;
@@ -584,7 +584,7 @@ export component AppWindow inherits Window {
     in-out property <bool> ar-shown: false; in property <[ARow]> ar-rows;
     property <float> civeil: root.ci-shown ? 1 : 0;
     property <float> arveil: root.ar-shown ? 1 : 0;
-    in-out property <int> s-design: 0; in-out property <string> s-size-pct: "100"; in-out property <int> s-flagstyle: 0; in-out property <bool> s-approvedby: false; in-out property <bool> interp-global: false; callback toggle-interp-global(); in-out property <string> s-interp-pct: "100"; in-out property <string> te-interp-pct;
+    in-out property <int> s-design: 0; in-out property <string> s-size-pct: "100"; in-out property <int> s-flagstyle: 0; in-out property <bool> s-approvedby: false; in-out property <bool> s-showmethod: true; in-out property <bool> interp-global: false; callback toggle-interp-global(); in-out property <string> s-interp-pct: "100"; in-out property <string> te-interp-pct;
     in property <[string]> unit-choices: ["g/dL", "mg/dL", "µg/dL", "g/L", "mg/L", "ng/mL", "pg/mL", "ng/dL", "%", "/µL", "/cumm", "lakhs/cumm", "million/µL", "million/cumm", "fL", "pg", "U/L", "IU/L", "mmol/L", "mEq/L", "µIU/mL", "mIU/L", "mm/hr", "seconds", "/HPF", "/LPF", "ratio", "mL", "cells/µL"];
     in property <[string]> choices;     // the options of the result line being picked (result sheet)
     // people
@@ -1875,6 +1875,7 @@ export component AppWindow inherits Window {
                                 }
                                 Field { label: "Size of the printed results, in % (100 = normal, from 70 to 200)"; text <=> root.s-size-pct; mono: true; numeric: true; }
                                 Seg { label: "High and low results"; options: ["High red, low blue", "Black bold"]; index <=> root.s-flagstyle; }
+                                Check { text: "Print the method under each test name (blood counts leave it out; a test can choose its own)"; checked: root.s-showmethod; toggled(v) => { root.s-showmethod = v; } }
                                 Check { text: "Print \"Approved by\" and the doctor's name at the end of the report"; checked: root.s-approvedby; toggled(v) => { root.s-approvedby = v; } }
                                 Text { text: "The end-of-report line and the signature print at the bottom of the last page. If only they would spill onto an extra page, LabDesk makes the text a little smaller by itself."; font-size: 11px; color: Theme.muted; wrap: word-wrap; }
                                 Field { label: "Size of interpretations, in % (100 = normal, from 60 to 180)"; text <=> root.s-interp-pct; mono: true; numeric: true; }
@@ -2037,6 +2038,7 @@ export component AppWindow inherits Window {
                                                 Seg { label: "Status"; options: ["In use", "Switched off"]; index <=> root.te-state; width: 200px; }
                                             }
                                             HorizontalLayout { spacing: 12px; alignment: start;
+                                                Seg { label: "Method under the test names"; options: ["Lab setting", "Always", "Never"]; index <=> root.te-method; width: 270px; }
                                                 Field { label: "Size of this test's interpretation, in % (empty = the lab's size)"; text <=> root.te-interp-pct; mono: true; numeric: true; width: 330px; }
                                             }
                                             HorizontalLayout { spacing: 12px; alignment: start;

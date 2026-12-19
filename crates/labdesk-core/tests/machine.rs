@@ -171,8 +171,8 @@ fn only_what_ut_lis_prints_is_shown_and_five_part_tests_are_never_filled_by_gues
 }
 
 #[test]
-fn a_lone_end_of_report_line_never_goes_to_a_second_page() {
-    use labdesk_core::report::{render, render_at_scale, ReportInput};
+fn the_closing_block_is_made_compact_instead_of_going_to_a_page_of_its_own() {
+    use labdesk_core::report::{render, ReportInput};
     let (mut s, o) = lab_with_analyzer_test("Sample");
     let id = s.save_machine_message(SAMPLE).unwrap().unwrap();
     let tid = s.machine_candidates(id).unwrap()[0].order_test_id;
@@ -180,20 +180,17 @@ fn a_lone_end_of_report_line_never_goes_to_a_second_page() {
     let doc = Actor::new("Dr Path", Role::Pathologist);
     s.approve(&doc, o.id, done.version, None).unwrap();
     let order = s.order(o.id).unwrap();
-    let base = Profile { name: "Lab".into(), ..Default::default() };
-    // find a letterhead margin where the report at normal size just spills over to a second page
-    let mut found = None;
+    let with = Profile { name: "Lab".into(), signatory: "Dr Path".into(), qualification: "MD (Pathology), Reg. No. 123".into(), ..Default::default() };
+    let without = Profile { signatory: String::new(), qualification: String::new(), ending_line: String::new(), ..with.clone() };
+    let (mut extra, mut total) = (0, 0);
     for bottom in 28..90 {
-        let p = Profile { bottom_mm: bottom as f32, ..base.clone() };
-        let input = ReportInput { order: &order, profile: &p, letterhead: None, signature: None, use_letterhead: false };
-        if render_at_scale(&input, 1.0).unwrap().pages == 2 { found = Some((bottom, render(&input).unwrap().pages)); break; }
+        let pages = |p: &Profile| { let p = Profile { bottom_mm: bottom as f32, ..p.clone() }; render(&ReportInput { order: &order, profile: &p, letterhead: None, signature: None, use_letterhead: false }).unwrap().pages };
+        let (a, b) = (pages(&with), pages(&without));
+        assert!(a == b || a == b + 1, "margin {bottom}: {a} pages with the closing block, {b} without");
+        total += 1; if a != b { extra += 1; }
     }
-    let (bottom, pages) = found.expect("some margin makes the normal size spill over");
-    assert_eq!(pages, 1, "with {bottom} mm at the bottom the report shrinks a little and stays on one page");
-    // a smaller chosen size also fits more easily
-    let p = Profile { bottom_mm: bottom as f32, text_size: 80, ..base };
-    let input = ReportInput { order: &order, profile: &p, letterhead: None, signature: None, use_letterhead: false };
-    assert_eq!(render(&input).unwrap().pages, 1);
+    // only the narrow band where not even the most compact closing block fits may need one more page
+    assert!(extra <= 20, "{extra} of {total} margins needed an extra page");
 }
 
 #[test]

@@ -2,10 +2,10 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) (while the number starts with 0, any release may change things).
 
-## [1.1.0-beta.5]
+## [1.1.0-beta.6]
 
 ### Added
-- **Titles on New Patient:** Auto, Mr, Master, Shri, Dr, Baby for men and Auto, Mrs, Miss, Ms, Smt, Kumari, Dr, Baby for women. The list follows the gender, and choosing a title that is only for men or only for women locks the gender to match (choose Auto to unlock it). The title can be corrected later with the patient's details.
+- **Titles on New Patient:** Auto, Mr, Mrs, Miss, Master, Dr and Baby. Choosing Mr or Master sets the gender to Male, Mrs or Miss to Female, and the gender stays fixed until the title is set back to Auto. The title can be corrected later with the patient's details.
 - **The size of the printed results is a free percentage** (70 to 200) in Settings > Report paper, instead of four fixed steps.
 - **Check a printed report with a phone** (Scan page, USE A PHONE). LabDesk shows a code; the phone opens a page from LabDesk on the lab Wi-Fi, takes a photo of the printed report (or picks a picture of it), and LabDesk reads the QR code from the photo and shows the patient, the report and whether the paper is genuine. The USB scanner still works (marked legacy).
 - **AI on New Patient reads the tests and the results too.** One photo fills the patient's details, chooses the tests that are written on the paper and keeps the values it read; they are saved as a draft when you press Register (nobody has approved them). To read results later, use PHOTO / AI inside the result sheet as before.
@@ -18,7 +18,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 - **Report paper settings no longer overflow** their box.
-- **The end-of-report line and the signature now print at the bottom of the last page** and are no longer left alone on an extra page; if only they would spill over, the report text is made slightly smaller until it fits.
+- **The signature, the name and the end-of-report line follow the last result directly.** If they do not fit under it, only they are made more compact (smaller signature, name on one line); the text of the report is never shrunk, and the size of the interpretation no longer changes the size of the results.
+- **Titles:** only Mr, Mrs, Miss, Master, Dr, Baby and Auto are offered, always the same list. Choosing Mr or Master sets Male; Mrs or Miss sets Female.
+- **The method of a test is printed** in small grey letters under its name (for example under Bilirubin Total), when the test has a method. Blood counts (CBC, analyzer graphs) leave it out by default. It can be switched off for the whole lab (Settings > Report paper) and each test can choose Lab setting, Always or Never.
 - **High and low results were not coloured** for tests whose normal range was only typed as text, such as "Up to 40" or "Male: 13 - 17". LabDesk now reads the limits from that text. Reports saved earlier are coloured too when printed again.
 
 ### Changed
