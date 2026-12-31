@@ -308,7 +308,7 @@ impl Store {
             let mut seen = std::collections::HashSet::new();
             p.options = p.options.iter().map(|o| s(o, 200)).filter(|o| !o.is_empty() && seen.insert(o.to_lowercase())).collect();
             let keep = p.options.clone();
-            p.flagged.retain(|f| keep.iter().any(|o| o.eq_ignore_ascii_case(f)));
+            for l in [&mut p.flagged, &mut p.flag_red, &mut p.flag_bold] { l.retain(|f| keep.iter().any(|o| o.eq_ignore_ascii_case(f))); }
             check(!p.options.is_empty(), format!("The choice list of \"{}\" is empty. Type the choices separated by commas, for example: Pale yellow, Yellow, Amber", p.name))?;
         }
         let clash: Option<i64> = self.conn.query_row("SELECT id FROM tests WHERE code=? AND id<>?", params![code, t.id], |r| r.get(0)).optional()?;

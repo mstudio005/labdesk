@@ -303,6 +303,8 @@ impl Store {
         if patient.address.trim().is_empty() { patient.address = "-".into(); }
         let o = self.register(&admin, NewOrder { patient, items: vec![OrderItem { test_id: test.id, price_paise: None, discount_paise: 0 }], ..Default::default() })?;
         let tid = o.tests.first().map(|t| t.id).ok_or_else(|| Error::Rule("The report has no test".into()))?;
+        // a blood count taken straight from the analyzer is marked paid in full (cash) so it can be printed at once
+        if o.due_paise() > 0 { self.add_payment(&admin, o.id, o.due_paise(), "Cash", "Analyzer report")?; }
         self.attach_machine_result(actor, id, tid)
     }
 

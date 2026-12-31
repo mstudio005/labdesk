@@ -169,6 +169,8 @@ struct Layout<'a> {
     bottom: f32, // lowest y that content may reach (above the footer line)
     header: Header,
     p: &'a Profile,
+    /// The patient block to draw again at the top of every page after the first (order, report date, code, QR text).
+    repeat: Option<(&'a Order, String, String, String)>,
 }
 impl<'a> Layout<'a> {
     fn cw(&self) -> f32 { self.right - self.left }
@@ -181,6 +183,7 @@ impl<'a> Layout<'a> {
         self.pages.push(Vec::new());
         self.y = self.top;
         if self.header == Header::Text { self.text_header(); }
+        if let Some((o, reported, code, payload)) = self.repeat.clone() { patient_box(self, self.p.header_design, o, &reported, &code, payload); }
     }
     fn need(&mut self, h: f32) -> bool {
         if self.y + h > self.bottom { self.new_page(); true } else { false }
@@ -204,7 +207,7 @@ impl<'a> Layout<'a> {
     }
 }
 
-struct Row { name: String, method: String, value: String, flag: String, unit: String, range: String, title: bool }
+struct Row { name: String, method: String, value: String, flag: String, unit: String, range: String, title: bool, style: u8 }
 
 /// Whether the method prints under this test's names: the test's own choice wins, otherwise the lab's. Blood counts
 /// (analyzer graphs, or CBC / complete blood count in the name) leave it out unless the test says "always".
@@ -224,11 +227,11 @@ fn rows_for(t: &OrderTest, patient: &Patient, with_method: bool) -> Vec<Row> {
     let mut out: Vec<Row> = Vec::new();
     for p in t.config.parameters.iter().filter(|p| !p.hidden) {
         if p.field == "Rich Text" { continue; }
-        if p.field == "Title" { out.push(Row { name: p.name.clone(), method: String::new(), value: String::new(), flag: String::new(), unit: String::new(), range: String::new(), title: true }); continue; }
+        if p.field == "Title" { out.push(Row { name: p.name.clone(), method: String::new(), value: String::new(), flag: String::new(), unit: String::new(), range: String::new(), title: true, style: 0 }); continue; }
         let Some(r) = t.results.iter().find(|r| r.parameter_id == p.id).filter(|r| !r.value.trim().is_empty()) else { continue };
         // a result saved before its range could be read has no flag stored: work it out again from the saved test settings
         let flag = if r.flag.is_empty() { crate::calc::flag_for(p, &r.value, patient).to_string() } else { r.flag.clone() };
-        out.push(Row { name: p.name.clone(), method: if with_method { p.method.trim().to_string() } else { String::new() }, value: r.value.clone(), flag, unit: p.unit.clone(), range: result_range(p, r.range_text.as_deref(), patient), title: false });
+        out.push(Row { name: p.name.clone(), method: if with_method { if p.method.trim().is_empty() && !p.formula.trim().is_empty() { "CALCULATED".to_string() } else { p.method.trim().to_string() } } else { String::new() }, value: r.value.clone(), flag, unit: p.unit.clone(), range: result_range(p, r.range_text.as_deref(), patient), title: false, style: p.choice_style(&r.value) });
     }
     // drop section titles that have nothing under them
     let keep: Vec<bool> = (0..out.len()).map(|i| !out[i].title || out.get(i + 1).is_some_and(|n| !n.title)).collect();
@@ -251,19 +254,63 @@ fn rect_fill(l: &mut Layout, x: f32, y: f32, w: f32, h: f32, color: Color) {
 
 /// The patient details box. Left: name, age/gender, referred by, phone. Right: patient id, report id,
 /// collection date and report date. The QR code sits on the right (or in the middle for design 2).
+/// Wrap `text` to `width`, never dropping words. With `max` lines, a longer text shrinks (sizes tried in order) and
+/// only as a last resort is cut with "..." on the final line. Returns the lines and the size used.
+fn fit_lines(m: &Metrics, text: &str, width: f32, sizes: &[f32], max: usize, bold: bool) -> (Vec<String>, f32) {
+    for &sz in sizes {
+        let lines = m.wrap(text, width, sz, bold);
+        if lines.len() <= max { return (lines, sz); }
+    }
+    let sz = *sizes.last().unwrap_or(&8.0);
+    let mut lines = m.wrap(text, width, sz, bold);
+    lines.truncate(max);
+    if let Some(last) = lines.last_mut() {
+        while !last.is_empty() && m.width(&format!("{last}..."), sz, bold) > width { last.pop(); }
+        last.push_str("...");
+    }
+    (lines, sz)
+}
+
 fn patient_box(l: &mut Layout, design: u8, o: &Order, reported: &str, code: &str, payload: String) {
     let design = (design as usize).min(7);
     let (left, right) = (l.left, l.right);
     let cw = right - left;
-    let (box_h, qr) = (88.0f32, 62.0f32);
-    l.need(box_h + 10.0);
-    let by = l.y;
+    let qr = 62.0f32;
     let grey: Color = (238, 237, 233);
     // the QR code position, and where the two text blocks start
     let mid = design == 1;
     let qx = if mid { left + cw * 0.44 } else { right - qr - 12.0 };
     let (lx, rx, rend) = if mid { (left + 12.0, qx + qr + 30.0, right - 10.0) } else { (left + 12.0, left + cw * 0.47, qx - 14.0) };
     let lend = if mid { qx - 14.0 } else { rx - 14.0 };
+    let name = format!("{} {} {}", o.patient.designation, o.patient.first_name, o.patient.last_name).split_whitespace().collect::<Vec<_>>().join(" ");
+    let age = format!("{}/{}", o.patient.age, o.patient.gender);
+    let age = if o.patient.age.fract() == 0.0 { format!("{} {}{}/{}", o.patient.age as i64, o.patient.age_type, if o.patient.age == 1.0 { "" } else { "s" }, o.patient.gender) } else { age };
+    let referred = if o.referral_name.trim().is_empty() { "Self".to_string() } else { o.referral_name.clone() };
+    let phone = if o.patient.phone.trim().is_empty() { "-".to_string() } else { o.patient.phone.clone() };
+    let address = o.patient.address.split_whitespace().collect::<Vec<_>>().join(" ");
+    let report_id = format!("R{:05}", o.id);
+    // left block: every value wraps to its own lines, so a long name is shown in full
+    let vw = lend - lx - 80.0;
+    let mut lefts: Vec<(&str, Vec<String>, f32, bool)> = Vec::new();
+    for (label, value, strong, max, sizes) in [
+        ("Name", name, true, 6usize, &[9.0f32, 8.4][..]),
+        ("Age/Gender", age, false, 1, &[9.0][..]),
+        ("Referred By", referred, false, 2, &[9.0, 8.4][..]),
+        ("Phone No.", phone, false, 1, &[9.0][..]),
+    ] {
+        let (lines, sz) = fit_lines(&l.m, &value, vw, sizes, max, strong);
+        lefts.push((label, lines, sz, strong));
+    }
+    if l.p.show_patient_address && !address.is_empty() {
+        let (lines, sz) = fit_lines(&l.m, &address, vw, &[8.6, 8.0, 7.4, 7.0], 2, false);
+        lefts.push(("Address", lines, sz, false));
+    }
+    let (line_h, gap) = (10.5f32, 6.5f32);
+    let mut left_end = 20.0f32;
+    for (_, lines, _, _) in &lefts { left_end += lines.len() as f32 * line_h + gap; }
+    let box_h = 88.0f32.max(left_end + 2.0);
+    l.need(box_h + 10.0);
+    let by = l.y;
     match design {
         0 | 1 => l.ops().push(Op::Box { x: left, y: by, w: cw, h: box_h, line: 0.9, color: INK }),
         2 => l.line(left, by + box_h, right, by + box_h, 0.9, INK),
@@ -274,25 +321,23 @@ fn patient_box(l: &mut Layout, design: u8, o: &Order, reported: &str, code: &str
         _ => {}
     }
     if mid { l.line(qx + qr + 14.0, by + 8.0, qx + qr + 14.0, by + box_h - 8.0, 0.6, RULE); }
-    let name = format!("{} {} {}", o.patient.designation, o.patient.first_name, o.patient.last_name).split_whitespace().collect::<Vec<_>>().join(" ");
-    let age = format!("{}/{}", o.patient.age, o.patient.gender);
-    let age = if o.patient.age.fract() == 0.0 { format!("{} {}{}/{}", o.patient.age as i64, o.patient.age_type, if o.patient.age == 1.0 { "" } else { "s" }, o.patient.gender) } else { age };
-    let referred = if o.referral_name.trim().is_empty() { "Self".to_string() } else { o.referral_name.clone() };
-    let phone = if o.patient.phone.trim().is_empty() { "-".to_string() } else { o.patient.phone.clone() };
-    let report_id = format!("R{:05}", o.id);
-    let lefts = [("Name", name, true), ("Age/Gender", age, false), ("Referred By", referred, false), ("Phone No.", phone, false)];
-    let rights = [("Patient ID", o.patient.patient_code.clone(), false), ("Report ID", report_id, false),
-        ("Collection Date", ist(&o.created_at, "%d/%m/%Y %I:%M %p"), false), ("Report Date", ist(reported, "%d/%m/%Y %I:%M %p"), false)];
-    for (x0, xend, rows) in [(lx, lend, &lefts), (rx, rend, &rights)] {
-        for (i, (label, value, strong)) in rows.iter().enumerate() {
-            let y = by + 20.0 + i as f32 * 17.0;
-            l.text(x0, y, *label, 8.6, false, INK, Align::Left);
-            l.text(x0 + 70.0, y, ":", 8.6, false, INK, Align::Left);
-            let mut v = value.clone();
-            let maxw = xend - x0 - 80.0;
-            while l.m.width(&v, 9.0, *strong) > maxw && v.chars().count() > 2 { v.pop(); }
-            l.text(x0 + 80.0, y, v, 9.0, *strong, INK, Align::Left);
-        }
+    let mut y = by + 20.0;
+    for (label, lines, sz, strong) in &lefts {
+        l.text(lx, y, *label, 8.6, false, INK, Align::Left);
+        l.text(lx + 70.0, y, ":", 8.6, false, INK, Align::Left);
+        for (i, s) in lines.iter().enumerate() { l.text(lx + 80.0, y + i as f32 * line_h, s.clone(), *sz, *strong, INK, Align::Left); }
+        y += lines.len() as f32 * line_h + gap;
+    }
+    let rights = [("Patient ID", o.patient.patient_code.clone()), ("Report ID", report_id),
+        ("Collection Date", ist(&o.created_at, "%d/%m/%Y %I:%M %p")), ("Report Date", ist(reported, "%d/%m/%Y %I:%M %p"))];
+    for (i, (label, value)) in rights.iter().enumerate() {
+        let y = by + 20.0 + i as f32 * 17.0;
+        l.text(rx, y, *label, 8.6, false, INK, Align::Left);
+        l.text(rx + 70.0, y, ":", 8.6, false, INK, Align::Left);
+        let mut v = value.clone();
+        let maxw = rend - rx - 80.0;
+        while l.m.width(&v, 9.0, false) > maxw && v.chars().count() > 2 { v.pop(); }
+        l.text(rx + 80.0, y, v, 9.0, false, INK, Align::Left);
     }
     l.ops().push(Op::Qr { x: qx, y: by + 8.0, size: qr, payload });
     l.text(qx + qr / 2.0, by + 8.0 + qr + 10.0, format!("Ref {code}"), 6.8, false, MUTED, Align::Center);
@@ -304,7 +349,7 @@ fn make_layout<'a>(input: &ReportInput<'a>) -> (Layout<'a>, f32) {
     let text_header = input.use_letterhead && input.letterhead.is_none() && !p.name.trim().is_empty();
     let (top, bottom_margin) = if text_header { (14.0 * MM, 14.0 * MM) } else { (p.top_mm * MM, p.bottom_mm * MM) };
     let mut l = Layout { m: Metrics::new(), pages: Vec::new(), y: 0.0, left: p.left_mm * MM, right: PW - p.right_mm * MM, top, bottom: PH - bottom_margin - 18.0,
-        header: if text_header { Header::Text } else { Header::None }, p };
+        header: if text_header { Header::Text } else { Header::None }, p, repeat: None };
     l.new_page();
     (l, bottom_margin)
 }
@@ -329,7 +374,8 @@ fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String, bool)>
 
     // ---- patient box: one of eight designs chosen in Settings, details plus the QR code ----
     let payload = qr_text(p, o, &reported, &code);
-    patient_box(&mut l, p.header_design, o, &reported, &code, payload);
+    patient_box(&mut l, p.header_design, o, &reported, &code, payload.clone());
+    if p.repeat_patient_box { l.repeat = Some((o, reported.clone(), code.clone(), payload)); }
     if approved.len() < o.tests.len() {
         let msg = "Partial report: results for the remaining tests are not yet available.";
         l.text(left, l.y + 8.0, msg, 8.5, true, RED, Align::Left);
@@ -379,7 +425,8 @@ fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String, bool)>
         }
         let heading = |l: &mut Layout, cont: bool| {
             let y = l.y + 8.0;
-            l.text(left, y, if cont { format!("{} (continued)", t.name) } else { t.name.clone() }, 10.5 * k, true, INK, Align::Left);
+            let title = if cont { format!("{} (continued)", t.name) } else { t.name.clone() };
+            if p.center_test_names { l.text((left + tr) / 2.0, y, title, 10.5 * k, true, INK, Align::Center); } else { l.text(left, y, title, 10.5 * k, true, INK, Align::Left); }
             l.y += 16.0 * k;
             let (y1, y2) = (l.y, l.y + 17.0 * k);
             rect_fill(l, left, y1, tr - left, 17.0, (238, 237, 233));
@@ -407,20 +454,21 @@ fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String, bool)>
             let flagged = !r.flag.is_empty();
             let val_w = cols[2] - cols[1] - 8.0 - if flagged { 26.0 } else { 0.0 };
             let name_lines = l.m.wrap(&r.name, name_w, 9.5 * k, false);
-            let val_lines = l.m.wrap(&r.value, val_w, 9.5 * k, flagged);
+            let bold = flagged || r.style == 3;
+            let val_lines = l.m.wrap(&r.value, val_w, 9.5 * k, bold);
             let range_lines = l.m.wrap(&r.range, cwt - cols[3] - 8.0, 8.8 * k, false);
             let lh = 12.0 * k;
             let method_ls = method_lines(&l.m, &r.method, name_w, k);
             let name_h = name_lines.len() as f32 * lh + method_ls.len() as f32 * 9.5 * k;
             let h = name_h.max(val_lines.len().max(range_lines.len()) as f32 * lh) + 6.0 * k;
             if l.need(h) { heading(&mut l, true); }
-            if flagged { let ty = l.y - 1.0; rect_fill(&mut l, left, ty, tr - left, h - 0.5, match r.flag.as_str() { "Critical" => (251, 228, 226), "A" => (255, 244, 150), _ => (252, 241, 226) }); }
+            if flagged { let ty = l.y - 1.0; rect_fill(&mut l, left, ty, tr - left, h - 0.5, match r.flag.as_str() { "Critical" => (251, 228, 226), "A" if r.style == 2 => (251, 228, 226), "A" => (255, 244, 150), _ => (252, 241, 226) }); }
             let y0 = l.y + 12.0 * k;
             let big = graphs.is_some() && matches!(r.name.as_str(), "WBC" | "RBC" | "HGB" | "PLT");
             for (i, s) in name_lines.iter().enumerate() { l.text(left + 4.0, y0 + i as f32 * lh, s.clone(), if big { 10.5 * k } else { 9.5 * k }, big, INK, Align::Left); }
             for (i, s) in method_ls.iter().enumerate() { l.text(left + 4.0, y0 + name_lines.len() as f32 * lh - 2.0 * k + i as f32 * 9.5 * k, s.clone(), 7.4 * k, false, MUTED, Align::Left); }
-            let color = match r.flag.as_str() { "Critical" => RED, "H" if p.flag_style == 0 => RED, "L" if p.flag_style == 0 => BLUE, _ => INK };
-            for (i, s) in val_lines.iter().enumerate() { l.text(left + cols[1] + 4.0, y0 + i as f32 * lh, s.clone(), 9.5 * k, flagged, color, Align::Left); }
+            let color = match r.flag.as_str() { "Critical" => RED, "A" if r.style == 2 => RED, "H" if p.flag_style == 0 => RED, "L" if p.flag_style == 0 => BLUE, _ => INK };
+            for (i, s) in val_lines.iter().enumerate() { l.text(left + cols[1] + 4.0, y0 + i as f32 * lh, s.clone(), 9.5 * k, bold, color, Align::Left); }
             if flagged && r.flag != "A" {
                 let w = l.m.width(&val_lines[0], 9.5 * k, true);
                 let tag = match r.flag.as_str() { "Critical" => "CRIT", f => f };
@@ -858,7 +906,7 @@ fn build_thermal(input: &ReportInput, width: f32) -> (Vec<Op>, f32) {
     let (left, right) = (edge, width - edge);
     let cw = right - left;
     let c = width / 2.0;
-    let mut l = Layout { m: Metrics::new(), pages: vec![Vec::new()], y: edge, left, right, top: edge, bottom: f32::MAX, header: Header::None, p };
+    let mut l = Layout { m: Metrics::new(), pages: vec![Vec::new()], y: edge, left, right, top: edge, bottom: f32::MAX, header: Header::None, p, repeat: None };
     let rule = |l: &mut Layout| { l.y += 3.0; let y = l.y; l.line(left, y, right, y, 0.5, INK); l.y += 6.0; };
 
     if input.use_letterhead && !p.name.trim().is_empty() {

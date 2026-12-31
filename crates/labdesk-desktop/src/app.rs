@@ -86,6 +86,8 @@ struct State {
     order: Option<Order>,
     /// What is currently typed on the result sheet: (order_test_id, parameter_id) -> text.
     entries: HashMap<(i64, String), String>,
+    /// A calculated value switched to hand-typed (true) or back to automatic (false) on this screen, not saved yet.
+    manual_over: HashMap<(i64, String), bool>,
     orders: Rc<VecModel<OrderRow>>,
     attention: Rc<VecModel<OrderRow>>,
     tests: Rc<VecModel<TestRow>>,
@@ -126,7 +128,7 @@ pub struct Ctl { sec: RefCell<security::SecState>, ph: RefCell<photo::PhotoState
 
 /// Connect `ui` to `store` and show the home screen. Keep the returned handle alive while the UI runs.
 pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
-    let st = State { quick_view: false, store, user: None, pending: None, restore_file: None, doctors: Rc::new(VecModel::default()), help: Rc::new(VecModel::default()), deleted: Rc::new(VecModel::default()), te_base: None, tp: vec![], sel: vec![], te_cfg: TestConfig::default(), fp_ranges: None, ar: vec![], ci_kind: 0, interp_plain: String::new(), copy_ids: vec![], copy_model: Rc::new(VecModel::default()), ar_model: Rc::new(VecModel::default()), admin_tests: Rc::new(VecModel::default()), bill_items: Rc::new(VecModel::default()), dept_chips: Rc::new(VecModel::default()), dept_sel: String::new(), row_model: Rc::new(VecModel::default()), users: Rc::new(VecModel::default()), selected: BTreeSet::new(), order: None, entries: HashMap::new(),
+    let st = State { quick_view: false, store, user: None, pending: None, restore_file: None, doctors: Rc::new(VecModel::default()), help: Rc::new(VecModel::default()), deleted: Rc::new(VecModel::default()), te_base: None, tp: vec![], sel: vec![], te_cfg: TestConfig::default(), fp_ranges: None, ar: vec![], ci_kind: 0, interp_plain: String::new(), copy_ids: vec![], copy_model: Rc::new(VecModel::default()), ar_model: Rc::new(VecModel::default()), admin_tests: Rc::new(VecModel::default()), bill_items: Rc::new(VecModel::default()), dept_chips: Rc::new(VecModel::default()), dept_sel: String::new(), row_model: Rc::new(VecModel::default()), users: Rc::new(VecModel::default()), selected: BTreeSet::new(), order: None, entries: HashMap::new(), manual_over: HashMap::new(),
         orders: Rc::new(VecModel::default()), attention: Rc::new(VecModel::default()), tests: Rc::new(VecModel::default()),
         params: Rc::new(VecModel::default()), filters: Rc::new(VecModel::default()),
         pats: Rc::new(VecModel::default()), finds: Rc::new(VecModel::default()), pat_tests: Rc::new(VecModel::default()), pat_tree: Rc::new(VecModel::default()), linked: None, matches: Rc::new(VecModel::default()), skip_match: false, paid_auto: true, reg_values: vec![], pay_target: None, pat_pays: Rc::new(VecModel::default()), ap_rows: Rc::new(VecModel::default()), sm_rows: Rc::new(VecModel::default()), trends: vec![], tr_points: Rc::new(VecModel::default()), tr_names: Rc::new(VecModel::default()), sc_rows: Rc::new(VecModel::default()), mach_list: Rc::new(VecModel::default()), md_items: Rc::new(VecModel::default()), md_hists: Rc::new(VecModel::default()), md_cands: Rc::new(VecModel::default()) };
@@ -206,6 +208,7 @@ pub fn wire(ui: &AppWindow, store: Store, opts: Options) -> Rc<Ctl> {
     on!(on_bill_changed, |c| c.refresh_bill());
     on!(on_paid_edited, |c| { c.st.borrow_mut().paid_auto = false; c.refresh_bill(); });
     on!(on_register, |c| c.register());
+    on!(on_calc_toggle, |c, i| c.calc_toggle(i as usize));
     on!(on_value_edited, |c, i, t| c.value_edited(i as usize, t.as_str()));
     on!(on_save_draft, |c| { c.save_draft(true); });
     on!(on_approve, |c| c.approve());
@@ -726,6 +729,7 @@ impl Ctl {
     fn show_order(&self, o: Order) {
         {
             let mut st = self.st.borrow_mut();
+            st.manual_over.clear();
             st.entries = o.tests.iter().flat_map(|t| t.results.iter().map(move |r| ((t.id, r.parameter_id.clone()), r.value.clone()))).collect();
             st.order = Some(o);
         }
@@ -744,23 +748,23 @@ impl Ctl {
         let Some(o) = &st.order else { return vec![] };
         let mut rows = Vec::new();
         for t in &o.tests {
-            rows.push(ParamRow { order_test_id: t.id as i32, param_id: "".into(), name: t.name.as_str().into(), unit: "".into(), range: "".into(), value: "".into(), flag: "".into(), kind: 2, formula: false, locked: true, status: t.status.as_str().into(), choice: false });
+            rows.push(ParamRow { order_test_id: t.id as i32, param_id: "".into(), name: t.name.as_str().into(), unit: "".into(), range: "".into(), value: "".into(), flag: "".into(), kind: 2, formula: false, calc: false, manual: false, locked: true, status: t.status.as_str().into(), choice: false });
             let locked = t.is_approved() || o.status == "Delivered";
             let typed: Vec<ResultRow> = t.config.parameters.iter().map(|p| ResultRow {
                 parameter_id: p.id.clone(), value: st.entries.get(&(t.id, p.id.clone())).cloned().unwrap_or_default(), flag: String::new(), range_text: None, comment: String::new(),
-                manual: t.results.iter().any(|r| r.parameter_id == p.id && r.manual) }).collect();
+                manual: st.manual_over.get(&(t.id, p.id.clone())).copied().unwrap_or_else(|| t.results.iter().any(|r| r.parameter_id == p.id && r.manual)) }).collect();
             let shown = if locked { typed.clone() } else { calculate_results(&t.config.parameters, &typed) };
             let quick_only = st.quick_view && t.config.parameters.iter().any(|p| p.quick);
             for p in t.config.parameters.iter().filter(|p| !p.hidden && (!quick_only || p.quick)) {
                 if !p.is_result_field() {
-                    rows.push(ParamRow { order_test_id: t.id as i32, param_id: p.id.as_str().into(), name: p.name.as_str().into(), unit: "".into(), range: "".into(), value: "".into(), flag: "".into(), kind: 1, formula: false, locked: true, status: "".into(), choice: false });
+                    rows.push(ParamRow { order_test_id: t.id as i32, param_id: p.id.as_str().into(), name: p.name.as_str().into(), unit: "".into(), range: "".into(), value: "".into(), flag: "".into(), kind: 1, formula: false, calc: false, manual: false, locked: true, status: "".into(), choice: false });
                     continue;
                 }
                 let value = shown.iter().find(|r| r.parameter_id == p.id).map(|r| r.value.clone()).unwrap_or_default();
                 let saved = t.results.iter().find(|r| r.parameter_id == p.id).and_then(|r| r.range_text.as_deref());
                 rows.push(ParamRow { order_test_id: t.id as i32, param_id: p.id.as_str().into(), name: p.name.as_str().into(), unit: p.unit.as_str().into(),
                     range: result_range(p, saved, &o.patient).into(), flag: flag_for(p, &value, &o.patient).into(), value: value.into(), kind: 0,
-                    formula: !p.formula.is_empty() && !typed.iter().any(|r| r.parameter_id == p.id && r.manual), locked, status: "".into(), choice: p.field == "Dropdown" && !p.options.is_empty() && p.formula.is_empty() });
+                    formula: !p.formula.is_empty() && !typed.iter().any(|r| r.parameter_id == p.id && r.manual), calc: !p.formula.is_empty(), manual: typed.iter().any(|r| r.parameter_id == p.id && r.manual), locked, status: "".into(), choice: p.field == "Dropdown" && !p.options.is_empty() && p.formula.is_empty() });
             }
         }
         rows
@@ -790,15 +794,36 @@ impl Ctl {
         }
     }
 
+    /// The EDIT / AUTO button on a calculated line: type this one value by hand, or go back to the formula.
+    fn calc_toggle(&self, idx: usize) {
+        let key = { let st = self.st.borrow(); st.params.row_data(idx).map(|r| (r.order_test_id as i64, r.param_id.to_string(), r.manual, r.value.to_string())) };
+        let Some((tid, pid, manual, shown)) = key else { return };
+        {
+            let mut st = self.st.borrow_mut();
+            let k = (tid, pid);
+            if manual { st.manual_over.insert(k.clone(), false); st.entries.remove(&k); } else { st.manual_over.insert(k.clone(), true); st.entries.insert(k, shown); }
+        }
+        self.rebuild_rows();
+    }
+
     fn dirty_inputs(&self) -> Vec<ResultInput> {
         let st = self.st.borrow();
         let Some(o) = &st.order else { return vec![] };
         let mut out = Vec::new();
         for t in o.tests.iter().filter(|t| !t.is_approved()) {
-            for p in t.config.parameters.iter().filter(|p| p.is_result_field() && p.formula.is_empty()) {
-                let typed = st.entries.get(&(t.id, p.id.clone())).cloned().unwrap_or_default();
-                let saved = t.results.iter().find(|r| r.parameter_id == p.id).map(|r| r.value.clone()).unwrap_or_default();
-                if typed != saved { out.push(ResultInput { order_test_id: t.id, parameter_id: p.id.clone(), value: typed, comment: None, manual: false }); }
+            for p in t.config.parameters.iter().filter(|p| p.is_result_field()) {
+                let key = (t.id, p.id.clone());
+                let typed = st.entries.get(&key).cloned().unwrap_or_default();
+                let prev = t.results.iter().find(|r| r.parameter_id == p.id);
+                let saved = prev.map(|r| r.value.clone()).unwrap_or_default();
+                if p.formula.is_empty() {
+                    if typed != saved { out.push(ResultInput { order_test_id: t.id, parameter_id: p.id.clone(), value: typed, comment: None, manual: false }); }
+                } else {
+                    let was = prev.is_some_and(|r| r.manual);
+                    let now = st.manual_over.get(&key).copied().unwrap_or(was);
+                    if now && (!was || typed != saved) { out.push(ResultInput { order_test_id: t.id, parameter_id: p.id.clone(), value: typed, comment: None, manual: true }); }
+                    else if !now && was { out.push(ResultInput { order_test_id: t.id, parameter_id: p.id.clone(), value: String::new(), comment: None, manual: false }); }
+                }
             }
         }
         out
@@ -1255,7 +1280,7 @@ impl Ctl {
         let st = self.st.borrow();
         let (p, lh, sig, n) = match (|| -> labdesk_core::Result<_> { Ok((st.store.profile()?, st.store.asset("letterhead")?, st.store.asset("signature")?, st.store.tests()?.len())) })() { Ok(v) => v, Err(_) => return };
         ui.set_s_name(p.name.as_str().into()); ui.set_s_address(p.address.as_str().into()); ui.set_s_phone(p.phone.as_str().into()); ui.set_s_email(p.email.as_str().into());
-        ui.set_s_signatory(p.signatory.as_str().into()); ui.set_s_qualification(p.qualification.as_str().into()); ui.set_s_design(p.header_design as i32); ui.set_s_flagstyle(p.flag_style.min(1) as i32); ui.set_s_approvedby(p.show_approved_by); ui.set_s_showmethod(p.show_method); ui.set_interp_global(p.interpretations_on); ui.set_s_interp_pct(p.interp_size.to_string().into()); ui.set_s_size_pct(p.text_size.to_string().into());
+        ui.set_s_signatory(p.signatory.as_str().into()); ui.set_s_qualification(p.qualification.as_str().into()); ui.set_s_design(p.header_design as i32); ui.set_s_flagstyle(p.flag_style.min(1) as i32); ui.set_s_approvedby(p.show_approved_by); ui.set_s_showmethod(p.show_method); ui.set_s_showaddress(p.show_patient_address); ui.set_s_repeatbox(p.repeat_patient_box); ui.set_s_centertests(p.center_test_names); ui.set_s_delnopass(p.delete_without_password); ui.set_interp_global(p.interpretations_on); ui.set_s_interp_pct(p.interp_size.to_string().into()); ui.set_s_size_pct(p.text_size.to_string().into());
         let mm = |v: f32| if v.fract() == 0.0 { format!("{}", v as i32) } else { format!("{v}") };
         ui.set_s_top(mm(p.top_mm).into()); ui.set_s_bottom(mm(p.bottom_mm).into()); ui.set_s_left(mm(p.left_mm).into()); ui.set_s_right(mm(p.right_mm).into());
         ui.set_has_letterhead(lh.is_some()); ui.set_has_signature(sig.is_some());
@@ -1285,7 +1310,7 @@ impl Ctl {
         };
         let existing = match self.st.borrow().store.profile() { Ok(p) => p, Err(e) => return self.fail(e) };
         let p = Profile { name: ui.get_s_name().into(), address: ui.get_s_address().into(), phone: ui.get_s_phone().into(), email: ui.get_s_email().into(),
-            signatory: ui.get_s_signatory().into(), qualification: ui.get_s_qualification().into(), top_mm: top, bottom_mm: bottom, left_mm: left, right_mm: right, text_size: ui.get_s_size_pct().trim().parse::<u16>().map_or(100, |v| v.clamp(70, 200)) as u8, flag_style: ui.get_s_flagstyle().clamp(0, 1) as u8, show_approved_by: ui.get_s_approvedby(), show_method: ui.get_s_showmethod(), interp_size: ui.get_s_interp_pct().trim().parse::<u16>().map_or(100, |v| v.clamp(60, 180)), ..existing };
+            signatory: ui.get_s_signatory().into(), qualification: ui.get_s_qualification().into(), top_mm: top, bottom_mm: bottom, left_mm: left, right_mm: right, text_size: ui.get_s_size_pct().trim().parse::<u16>().map_or(100, |v| v.clamp(70, 200)) as u8, flag_style: ui.get_s_flagstyle().clamp(0, 1) as u8, show_approved_by: ui.get_s_approvedby(), show_method: ui.get_s_showmethod(), show_patient_address: ui.get_s_showaddress(), repeat_patient_box: ui.get_s_repeatbox(), center_test_names: ui.get_s_centertests(), delete_without_password: ui.get_s_delnopass(), interp_size: ui.get_s_interp_pct().trim().parse::<u16>().map_or(100, |v| v.clamp(60, 180)), ..existing };
         let actor = self.actor();
         let result = self.st.borrow_mut().store.save_profile(&actor, &p);
         match result { Ok(()) => { self.toast("Saved", false); self.refresh_home(); } Err(e) => self.fail(e) }
@@ -1469,7 +1494,7 @@ impl Ctl {
         ui.set_edit_shown(false);
         {
             let mut st = self.st.borrow_mut();
-            st.user = None; st.order = None; st.entries.clear(); st.selected.clear(); st.te_base = None; st.tp.clear(); st.sel.clear();
+            st.user = None; st.order = None; st.entries.clear(); st.manual_over.clear(); st.selected.clear(); st.te_base = None; st.tp.clear(); st.sel.clear();
             st.params.set_vec(vec![]); st.row_model.set_vec(vec![]); st.attention.set_vec(vec![]); st.orders.set_vec(vec![]);
         }
         ui.set_te_id(-1); ui.set_ue_id(-1); ui.set_page(0); ui.set_is_admin(false); ui.set_can_money(false);
@@ -1887,8 +1912,8 @@ impl Ctl {
             if numeric && lo.zip(hi).is_some_and(|(l, h)| l > h) { return self.toast("The range starts above where it ends. Please swap the two numbers.", true); }
             p.field = field.clone();
             p.method = ui.get_fp_method().trim().to_string(); p.code = ui.get_fp_code().trim().to_string(); p.unit = ui.get_fp_unit().trim().to_string();
-            let (opts, hl) = if field == "Dropdown" { labdesk_core::model::parse_choices(&ui.get_fp_options()) } else { (vec![], vec![]) };
-            p.options = opts; p.flagged = hl;
+            let choices = if field == "Dropdown" { labdesk_core::model::parse_choices(&ui.get_fp_options()) } else { Default::default() };
+            p.options = choices.all; p.flagged = choices.yellow; p.flag_red = choices.red; p.flag_bold = choices.bold;
             if field == "Dropdown" && p.options.is_empty() { return self.toast("Type the choices for this dropdown, separated by commas, for example: Pale yellow, Yellow, Amber", true); }
             if numeric {
                 p.low = lo; p.high = hi;
@@ -1899,7 +1924,7 @@ impl Ctl {
             // an old printed range that was only a copy of the previous numbers must not hide the new numbers
             if (p.low, p.high) != (old.0, old.1) && rt == old.2 { rt.clear(); }
             p.range_text = rt;
-            p.formula = ui.get_fp_formula().trim().to_string();
+            p.formula = ui.get_fp_formula().trim().to_string(); if !p.formula.is_empty() && p.method.trim().is_empty() { p.method = "CALCULATED".into(); }
             p.required = ui.get_fp_required(); p.hidden = ui.get_fp_hidden(); p.omit_dlc = ui.get_fp_omit(); p.quick = ui.get_fp_quick();
             if let Some(r) = self.st.borrow().fp_ranges.clone() { p.ranges = r; p.gender_ranges.clear(); }
         }
@@ -2291,8 +2316,10 @@ impl Ctl {
     fn ask_delete(&self) {
         let Some(o) = self.st.borrow().order.clone() else { return };
         let ui = self.ui();
+        let no_pw = self.st.borrow().store.profile().map(|p| p.delete_without_password).unwrap_or(false);
+        let tail = if no_pw { "" } else { "\n\nTo make sure it is really you, please type your own password." };
         self.ask(Pending::DeleteOrder(o.id), &format!("Delete the report of {}?", o.patient.first_name),
-            "The report disappears from all lists and from the money totals. Nothing is destroyed: an Admin can bring it back from Settings > Data & backup.\n\nTo make sure it is really you, please type your own password.", "YES, DELETE", true);
+            &format!("The report disappears from all lists and from the money totals. Nothing is destroyed: an Admin can bring it back from Settings > Data & backup.{tail}"), "YES, DELETE", !no_pw);
         ui.set_confirm_extra_label("Why are you deleting it?".into());
     }
     fn delete_order(&self, id: i64, reason: &str) {
@@ -2300,7 +2327,7 @@ impl Ctl {
         let result = self.st.borrow_mut().store.delete_order(&actor, id, reason);
         match result {
             Ok(()) => {
-                { let mut st = self.st.borrow_mut(); st.order = None; st.entries.clear(); st.params.set_vec(vec![]); }
+                { let mut st = self.st.borrow_mut(); st.order = None; st.entries.clear(); st.manual_over.clear(); st.params.set_vec(vec![]); }
                 self.ui().set_page(2);
                 self.refresh_orders(); self.refresh_home(); self.refresh_data();
                 self.toast("The report was deleted. An Admin can bring it back from Settings > Data & backup.", false);
@@ -2871,7 +2898,7 @@ impl Ctl {
         ui.set_mach_can_approve(matches!(self.actor().role, Role::Admin | Role::Pathologist));
         if e.status == "New" {
             ui.set_qp_name(d.patient_name.as_str().into()); ui.set_qp_age(d.age_text.trim().trim_end_matches(|c: char| c.is_alphabetic()).into());
-            ui.set_qp_gender(match d.sex.as_str() { "M" => 0, "F" => 1, _ => 2 }); ui.set_qp_phone("".into()); ui.set_err_qp("".into());
+            ui.set_qp_gender(match d.sex.as_str() { "M" => 0, "F" => 1, _ => 2 }); ui.set_qp_title("".into()); ui.set_qp_lock(matches!(d.sex.as_str(), "M" | "F")); ui.set_qp_phone("".into()); ui.set_err_qp("".into());
         }
         ui.set_md_note(match (e.status.as_str(), e.order_id) { ("Attached", Some(o)) => format!("Attached to report B{o:05}. The doctor can now check and approve it."), ("Dismissed", _) => "This result was dismissed.".into(), _ => String::new() }.into());
         let items: Vec<MachItemRow> = d.items.iter().filter(|it| m::ITEMS.iter().any(|i| i.code.eq_ignore_ascii_case(&it.code))).map(|it| {
@@ -2909,7 +2936,10 @@ impl Ctl {
         let age: f64 = match ui.get_qp_age().trim().parse() { Ok(a) if a > 0.0 && a < 130.0 => a, _ => { ui.set_err_qp("Type the age in years".into()); return; } };
         let (first, last) = if words.len() == 1 { (words[0].to_string(), String::new()) } else { (words[..words.len() - 1].join(" "), words[words.len() - 1].to_string()) };
         let gender = ["Male", "Female", "Other"][ui.get_qp_gender().clamp(0, 2) as usize].to_string();
-        let p = NewPatient { designation: String::new(), first_name: first, last_name: last, age, age_type: "Year".into(), gender, phone: ui.get_qp_phone().trim().to_string(), email: String::new(), address: String::new() };
+        let title = ui.get_qp_title().to_string();
+        let fits = match ui.get_qp_gender() { 0 => matches!(title.as_str(), "Mr" | "Master" | "Dr" | "Baby"), 1 => matches!(title.as_str(), "Mrs" | "Miss" | "Dr" | "Baby"), _ => matches!(title.as_str(), "Dr" | "Baby") };
+        let designation = if fits { designation_of(&title) } else { String::new() };
+        let p = NewPatient { designation, first_name: first, last_name: last, age, age_type: "Year".into(), gender, phone: ui.get_qp_phone().trim().to_string(), email: String::new(), address: String::new() };
         let actor = self.actor();
         let r = self.st.borrow_mut().store.report_from_machine(&actor, id, p);
         match r {

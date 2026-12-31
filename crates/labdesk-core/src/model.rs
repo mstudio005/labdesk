@@ -38,6 +38,10 @@ pub struct Parameter {
     #[serde(default)] pub options: Vec<String>,
     /// Choices (a subset of `options`) that are printed with a yellow highlighter, e.g. "Granular casts" or "+++".
     #[serde(default)] pub flagged: Vec<String>,
+    /// Choices printed in red (critical look): {R} / {H-R}.
+    #[serde(default)] pub flag_red: Vec<String>,
+    /// Choices printed in bold only, not abnormal: {B}.
+    #[serde(default)] pub flag_bold: Vec<String>,
     #[serde(default)] pub required: bool,
     #[serde(default)] pub hidden: bool,
     /// Leave this line out of the differential (DLC) total.
@@ -52,28 +56,49 @@ pub struct Parameter {
 }
 fn numeric() -> String { "Numeric".into() }
 
-/// Split the choices typed in the editor: "NOT SEEN, +, ++ {H}, +++ {H}". A choice ending in {H} is highlighted yellow.
-pub fn parse_choices(text: &str) -> (Vec<String>, Vec<String>) {
-    let (mut all, mut hl) = (Vec::new(), Vec::new());
+/// The choices typed in the editor, split by how each prints.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Choices { pub all: Vec<String>, pub yellow: Vec<String>, pub red: Vec<String>, pub bold: Vec<String> }
+
+/// Split the choices typed in the editor: "NOT SEEN, +, ++ {H}, +++ {R}, ++++ {B}".
+/// {H} (or {H-Y}, {Y}) = yellow, {R} (or {H-R}) = red, {B} (or {H-B}) = bold only.
+pub fn parse_choices(text: &str) -> Choices {
+    let mut c = Choices::default();
     for part in text.split(',') {
         let t = part.trim();
-        let (name, flag) = match t.strip_suffix("}").and_then(|x| x.rfind('{').map(|i| (x[..i].trim_end(), x[i + 1..].trim()))) {
-            Some((n, m)) if m.eq_ignore_ascii_case("H") || m.eq_ignore_ascii_case("H-Y") => (n, true),
-            _ => (t, false),
+        let (name, mark) = match t.strip_suffix("}").and_then(|x| x.rfind('{').map(|i| (x[..i].trim_end(), x[i + 1..].trim().to_ascii_uppercase()))) {
+            Some((n, m)) if matches!(m.as_str(), "H" | "H-Y" | "Y") => (n, 1),
+            Some((n, m)) if matches!(m.as_str(), "R" | "H-R") => (n, 2),
+            Some((n, m)) if matches!(m.as_str(), "B" | "H-B") => (n, 3),
+            _ => (t, 0),
         };
         if name.is_empty() { continue; }
-        all.push(name.to_string());
-        if flag { hl.push(name.to_string()); }
+        c.all.push(name.to_string());
+        match mark { 1 => c.yellow.push(name.to_string()), 2 => c.red.push(name.to_string()), 3 => c.bold.push(name.to_string()), _ => {} }
     }
-    (all, hl)
+    c
 }
 
+fn in_list(l: &[String], v: &str) -> bool { l.iter().any(|f| f.eq_ignore_ascii_case(v)) }
+
 impl Parameter {
-    /// The choices as shown in the editor, with {H} after the highlighted ones.
+    /// The choices as shown in the editor, with {H} / {R} / {B} after the marked ones.
     pub fn choices_text(&self) -> String {
-        self.options.iter().map(|o| if self.flagged.iter().any(|f| f.eq_ignore_ascii_case(o)) { format!("{o} {{H}}") } else { o.clone() }).collect::<Vec<_>>().join(", ")
+        self.options.iter().map(|o| {
+            if in_list(&self.flagged, o) { format!("{o} {{H}}") }
+            else if in_list(&self.flag_red, o) { format!("{o} {{R}}") }
+            else if in_list(&self.flag_bold, o) { format!("{o} {{B}}") }
+            else { o.clone() }
+        }).collect::<Vec<_>>().join(", ")
     }
-    pub fn is_flagged_choice(&self, v: &str) -> bool { self.field == "Dropdown" && self.flagged.iter().any(|f| f.eq_ignore_ascii_case(v.trim())) }
+    /// How a dropdown choice prints: 0 normal, 1 yellow, 2 red, 3 bold only.
+    pub fn choice_style(&self, v: &str) -> u8 {
+        if self.field != "Dropdown" { return 0; }
+        let v = v.trim();
+        if in_list(&self.flag_red, v) { 2 } else if in_list(&self.flagged, v) { 1 } else if in_list(&self.flag_bold, v) { 3 } else { 0 }
+    }
+    /// Yellow and red choices count as abnormal; bold-only ones do not.
+    pub fn is_flagged_choice(&self, v: &str) -> bool { matches!(self.choice_style(v), 1 | 2) }
     /// Fields that hold a typed-in result (everything except section titles / rich text).
     pub fn is_result_field(&self) -> bool { !matches!(self.field.as_str(), "Title" | "Rich Text") }
     pub fn is_numeric(&self) -> bool { matches!(self.field.as_str(), "Numeric" | "Multiple ranges") }
@@ -303,11 +328,19 @@ pub struct Profile {
     pub interp_size: u16,
     /// Print the method under the test names (a test can still choose always or never). Blood counts never print it unless asked.
     pub show_method: bool,
+    /// Print the patient's address in the patient block of the report.
+    pub show_patient_address: bool,
+    /// Draw the patient block (details and QR code) at the top of every page, not only the first.
+    pub repeat_patient_box: bool,
+    /// Centre the test name (Complete Blood Count, Lipid Profile...) above its table.
+    pub center_test_names: bool,
+    /// Admin choice: deleting a report does not ask for the password again.
+    pub delete_without_password: bool,
 }
 impl Default for Profile {
     fn default() -> Self {
         Self { name: String::new(), address: String::new(), phone: String::new(), email: String::new(), signatory: String::new(),
-            qualification: String::new(), ending_line: "~~ End of report ~~".into(), top_mm: 42.0, bottom_mm: 28.0, left_mm: 15.0, right_mm: 15.0, header_design: 0, text_size: 100, flag_style: 0, show_approved_by: false, interpretations_on: false, interp_size: 100, show_method: true }
+            qualification: String::new(), ending_line: "~~ End of report ~~".into(), top_mm: 42.0, bottom_mm: 28.0, left_mm: 15.0, right_mm: 15.0, header_design: 0, text_size: 100, flag_style: 0, show_approved_by: false, interpretations_on: false, interp_size: 100, show_method: true, show_patient_address: true, repeat_patient_box: true, center_test_names: true, delete_without_password: false }
     }
 }
 

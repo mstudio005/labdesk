@@ -2,9 +2,16 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/) (while the number starts with 0, any release may change things).
 
-## [1.1.0-beta.6]
+## [Unreleased]
 
 ### Added
+- **Patient details and QR code on every page of a report**, so a second test (or any later page) carries them too. On by default; turn off in Settings > Report paper.
+- **Calculated values can be typed by hand, one line at a time:** each calculated line has an EDIT button (and AUTO to go back to the formula). Only that line of that report changes.
+- **Test names are centred** above their tables by default; Settings > Report paper can put them back at the left.
+- **Admin setting: no password when deleting a report** (the reason is still asked).
+- **Choice colours in dropdown results:** besides `{H}` (yellow), type `{R}` (or `{H-R}`) after a choice to print it red like a critical value, or `{B}` to print it bold only (not counted as abnormal).
+- **Patient address on the report:** printed in the patient block (up to 2 lines). Turn it off in Settings > Report paper ("Print the patient's address").
+- **Analyzer quick patient form has a Title:** the list shows only titles that fit the gender the analyzer reported (Male: Mr, Master, Dr, Baby; Female: Mrs, Miss, Dr, Baby; Other: Dr, Baby), and the gender is locked to the analyzer's value. To change it, create the report and correct the patient afterwards.
 - **Titles on New Patient:** Auto, Mr, Mrs, Miss, Master, Dr and Baby. Choosing Mr or Master sets the gender to Male, Mrs or Miss to Female, and the gender stays fixed until the title is set back to Auto. The title can be corrected later with the patient's details.
 - **The size of the printed results is a free percentage** (70 to 200) in Settings > Report paper, instead of four fixed steps.
 - **Check a printed report with a phone** (Scan page, USE A PHONE). LabDesk shows a code; the phone opens a page from LabDesk on the lab Wi-Fi, takes a photo of the printed report (or picks a picture of it), and LabDesk reads the QR code from the photo and shows the patient, the report and whether the paper is genuine. The USB scanner still works (marked legacy).
@@ -12,6 +19,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - **Size of interpretations, any size you like:** type a percentage (60 to 180, 100 = normal) for the whole lab in Settings > Report paper, and optionally a different percentage for each test in the test editor.
 
 ### Changed
+- **A blood count made straight from the analyzer is marked paid** (cash, in full) whether printed at once or edited first.
+- **Calculated lines show the method CALCULATED** by default.
+- **Long patient names are never cut short.** The report's patient block wraps the name (and the referred-by line) and grows to fit; the patient heading on screen wraps too.
 - **"Paid now" starts as the full bill** and follows the total until you type your own amount.
 - **The backup password is hidden** in Settings > Data & backup. SHOW asks for your password, and for the authenticator code if you use one.
 - Interpretations that came with the test list (tables and lists written as web text) now print as real tables, bullets and headings inside the box. The box keeps a little more room above the bottom margin, so it does not touch a signature printed on the letterhead.

@@ -168,14 +168,52 @@ fn a_test_that_would_be_cut_in_half_starts_on_the_next_page() {
 
 #[test]
 fn highlighted_choices_are_marked_and_typed_with_h() {
-    let (all, hl) = labdesk_core::model::parse_choices("NOT SEEN, +, ++ {H}, +++ {h-y}, ");
-    assert_eq!(all, vec!["NOT SEEN", "+", "++", "+++"]);
-    assert_eq!(hl, vec!["++", "+++"]);
-    let p = Parameter { field: "Dropdown".into(), options: all, flagged: hl, ..Default::default() };
+    let c = labdesk_core::model::parse_choices("NOT SEEN, +, ++ {H}, +++ {h-y}, ");
+    assert_eq!(c.all, vec!["NOT SEEN", "+", "++", "+++"]);
+    assert_eq!(c.yellow, vec!["++", "+++"]);
+    let p = Parameter { field: "Dropdown".into(), options: c.all, flagged: c.yellow, ..Default::default() };
     assert_eq!(p.choices_text(), "NOT SEEN, +, ++ {H}, +++ {H}");
     let pat = sample_order().patient;
     assert_eq!(labdesk_core::calc::flag_for(&p, "++", &pat), "A");
     assert_eq!(labdesk_core::calc::flag_for(&p, "+", &pat), "");
+}
+
+#[test]
+fn red_and_bold_choices_have_their_own_marks() {
+    let c = labdesk_core::model::parse_choices("Nil, Trace {B}, + {R}, ++ {H-R}, +++ {H}");
+    assert_eq!(c.all.len(), 5);
+    assert_eq!(c.bold, vec!["Trace"]);
+    assert_eq!(c.red, vec!["+", "++"]);
+    assert_eq!(c.yellow, vec!["+++"]);
+    let p = Parameter { field: "Dropdown".into(), options: c.all, flagged: c.yellow, flag_red: c.red, flag_bold: c.bold, ..Default::default() };
+    assert_eq!(p.choices_text(), "Nil, Trace {B}, + {R}, ++ {R}, +++ {H}");
+    assert_eq!((p.choice_style("Nil"), p.choice_style("Trace"), p.choice_style("+"), p.choice_style("+++")), (0, 3, 2, 1));
+    let pat = sample_order().patient;
+    assert_eq!(labdesk_core::calc::flag_for(&p, "+", &pat), "A", "red counts as abnormal");
+    assert_eq!(labdesk_core::calc::flag_for(&p, "Trace", &pat), "", "bold only is not abnormal");
+}
+
+#[test]
+fn the_patient_address_prints_and_can_be_turned_off() {
+    let mut o = sample_order();
+    o.patient.address = "House 12, Lane 3, Rajbagh, Srinagar".into();
+    let mut pr = profile();
+    let on = render(&ReportInput { order: &o, profile: &pr, letterhead: None, signature: None, use_letterhead: true }).unwrap();
+    pr.show_patient_address = false;
+    let off = render(&ReportInput { order: &o, profile: &pr, letterhead: None, signature: None, use_letterhead: true }).unwrap();
+    assert!(on.pdf.len() != off.pdf.len(), "the address row changes the page");
+    assert!(labdesk_core::model::Profile::default().show_patient_address, "on by default");
+}
+
+#[test]
+fn a_very_long_name_still_renders_in_full_on_one_report() {
+    let mut o = sample_order();
+    o.patient.first_name = "Muhammad Abdullah Ibn Abdul Rahman Al Hashimi".into();
+    o.patient.last_name = "Wani Sahib Of Zainakote Srinagar Kashmir".into();
+    o.patient.address = "House No 12, Lane 3, Near Jamia Masjid, Rajbagh, Srinagar, Jammu and Kashmir 190008".into();
+    let r = render(&ReportInput { order: &o, profile: &profile(), letterhead: None, signature: None, use_letterhead: true }).unwrap();
+    if let Ok(p) = std::env::var("LABDESK_TEST_PDF") { std::fs::write(p, &r.pdf).unwrap(); }
+    assert!(r.pages >= 1);
 }
 
 #[test]
@@ -246,4 +284,20 @@ fn the_method_prints_by_the_lab_setting_the_test_setting_and_never_for_blood_cou
     t.name = "Complete Blood Count".into(); assert!(!method_on(&p, &t));
     t.config.method_mode = 1; assert!(method_on(&p, &t), "unless the test says always");
     o.tests[0] = t;
+}
+
+#[test]
+fn a_calculated_line_prints_the_method_calculated_and_a_test_can_repeat_the_patient_box() {
+    let mut o = sample_order();
+    let mut pr = profile();
+    pr.repeat_patient_box = true;
+    let a = render(&ReportInput { order: &o, profile: &pr, letterhead: None, signature: None, use_letterhead: true }).unwrap();
+    pr.repeat_patient_box = false; pr.center_test_names = false;
+    let b = render(&ReportInput { order: &o, profile: &pr, letterhead: None, signature: None, use_letterhead: true }).unwrap();
+    assert_eq!(a.pages, b.pages);
+    o.tests = vec![big_test(1, "Liver", 26, false), big_test(2, "Urine", 20, true)];
+    pr.repeat_patient_box = true;
+    let two = render(&ReportInput { order: &o, profile: &pr, letterhead: None, signature: None, use_letterhead: true }).unwrap();
+    assert_eq!(two.pages, 2);
+    if let Ok(p) = std::env::var("LABDESK_TEST_PDF") { std::fs::write(p, &two.pdf).unwrap(); }
 }

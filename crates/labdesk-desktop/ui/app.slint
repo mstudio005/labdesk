@@ -14,7 +14,7 @@ import { Padlock, Micro, PageIn, Btn, Chip, Field, Seg, StatusChip, FlagChip, St
 
 export struct OrderRow { id: int, code: string, name: string, age-gender: string, tests: string, status: string, total: string, due: string, when: string }
 // kind: 0 = result entry row, 1 = section title, 2 = test header
-export struct ParamRow { order-test-id: int, param-id: string, name: string, unit: string, range: string, value: string, flag: string, kind: int, formula: bool, locked: bool, status: string, choice: bool }
+export struct ParamRow { order-test-id: int, param-id: string, name: string, unit: string, range: string, value: string, flag: string, kind: int, formula: bool, calc: bool, manual: bool, locked: bool, status: string, choice: bool }
 export struct TestAdminRow { id: int, code: string, name: string, dept: string, price: string, off: bool }
 // one editable result line of a test (src = position in the saved test, -1 for a new line)
 // typ: 0 number, 1 text, 2 choice list, 3 other (heading, age/gender ranges); fixed = the type cannot be changed
@@ -584,7 +584,7 @@ export component AppWindow inherits Window {
     in-out property <bool> ar-shown: false; in property <[ARow]> ar-rows;
     property <float> civeil: root.ci-shown ? 1 : 0;
     property <float> arveil: root.ar-shown ? 1 : 0;
-    in-out property <int> s-design: 0; in-out property <string> s-size-pct: "100"; in-out property <int> s-flagstyle: 0; in-out property <bool> s-approvedby: false; in-out property <bool> s-showmethod: true; in-out property <bool> interp-global: false; callback toggle-interp-global(); in-out property <string> s-interp-pct: "100"; in-out property <string> te-interp-pct;
+    in-out property <int> s-design: 0; in-out property <string> s-size-pct: "100"; in-out property <int> s-flagstyle: 0; in-out property <bool> s-approvedby: false; in-out property <bool> s-showmethod: true; in-out property <bool> s-showaddress: true; in-out property <bool> s-repeatbox: true; in-out property <bool> s-centertests: true; in-out property <bool> s-delnopass: false; in-out property <bool> interp-global: false; callback toggle-interp-global(); in-out property <string> s-interp-pct: "100"; in-out property <string> te-interp-pct;
     in property <[string]> unit-choices: ["g/dL", "mg/dL", "µg/dL", "g/L", "mg/L", "ng/mL", "pg/mL", "ng/dL", "%", "/µL", "/cumm", "lakhs/cumm", "million/µL", "million/cumm", "fL", "pg", "U/L", "IU/L", "mmol/L", "mEq/L", "µIU/mL", "mIU/L", "mm/hr", "seconds", "/HPF", "/LPF", "ratio", "mL", "cells/µL"];
     in property <[string]> choices;     // the options of the result line being picked (result sheet)
     // people
@@ -695,7 +695,7 @@ export component AppWindow inherits Window {
     in property <[MachItemRow]> md-items; in property <[HistRow]> md-hists; in property <[CandRow]> md-cands;
     callback mach-pick(int); callback mach-attach(int); callback mach-dismiss(); callback mach-remove();
     in property <int> md-order: 0; in property <bool> mach-can-approve: false;
-    in-out property <string> qp-name; in-out property <string> qp-age; in-out property <int> qp-gender: 0; in-out property <string> qp-phone; in-out property <string> err-qp;
+    in-out property <string> qp-name; in-out property <string> qp-age; in-out property <int> qp-gender: 0; in-out property <string> qp-title; in property <bool> qp-lock: false; in-out property <string> qp-phone; in-out property <string> err-qp;
     callback mach-quick(); callback mach-edit(); callback mach-print();
     in property <string> r-pay-text;
     // approve summary
@@ -722,7 +722,7 @@ export component AppWindow inherits Window {
     callback test-query-edited(string);
     callback bill-changed();
     callback register();
-    callback value-edited(int, string);
+    callback value-edited(int, string); callback calc-toggle(int);
     // ---- photo window and AI ----
     in-out property <bool> ph-shown: false;
     in property <int> ph-stage: 0; in property <int> ph-kind: 0;
@@ -1403,10 +1403,10 @@ export component AppWindow inherits Window {
                         if root.pat-selected != 0: ScrollView {
                             VerticalLayout { spacing: 16px; alignment: start; padding-right: 8px;
                                 if root.verdict-kind != 0: VerdictBar { kind: root.verdict-kind; text: root.verdict-text; can-open: root.verdict-order != 0; open => { root.open-order(root.verdict-order); } dismiss => { root.verdict-dismiss(); } }
-                                Panel { height: 96px;
+                                Panel { min-height: 96px;
                                     HorizontalLayout { padding: 20px; spacing: 12px;
                                         VerticalLayout { horizontal-stretch: 1; alignment: center; spacing: 3px;
-                                            Text { text: root.pat-name; font-size: 22px; font-weight: 700; color: Theme.ink; overflow: elide; }
+                                            Text { text: root.pat-name; font-size: 22px; font-weight: 700; color: Theme.ink; wrap: word-wrap; }
                                             Text { text: root.pat-meta; font-size: 12px; color: Theme.muted; overflow: elide; }
                                             Text { text: root.pat-contact; font-size: 12px; color: Theme.muted; overflow: elide; }
                                         }
@@ -1715,8 +1715,15 @@ export component AppWindow inherits Window {
                                     Micro { text: "NEW PATIENT FROM THIS RESULT  (one step)"; color: Theme.green; }
                                     Field { label: "Name"; text <=> root.qp-name; error: root.err-qp; edited(_) => { root.err-qp = ""; } }
                                     HorizontalLayout { spacing: 10px;
+                                        VerticalLayout { width: 112px; spacing: 4px; Micro { text: "TITLE"; }
+                                            Pick {
+                                                options: root.qp-gender == 0 ? ["Auto", "Mr", "Master", "Dr", "Baby"] : root.qp-gender == 1 ? ["Auto", "Mrs", "Miss", "Dr", "Baby"] : ["Auto", "Dr", "Baby"];
+                                                text: (root.qp-title == "" || (root.qp-gender == 0 && (root.qp-title == "Mrs" || root.qp-title == "Miss")) || (root.qp-gender == 1 && (root.qp-title == "Mr" || root.qp-title == "Master")) || (root.qp-gender == 2 && root.qp-title != "Dr" && root.qp-title != "Baby")) ? "Auto" : root.qp-title;
+                                                menu-width: 130px;
+                                                picked(t) => { root.qp-title = t == "Auto" ? "" : t; } }
+                                        }
                                         Field { label: "Age (years)"; numeric: true; text <=> root.qp-age; width: 120px; }
-                                        Seg { label: "Gender"; options: ["Male", "Female", "Other"]; index <=> root.qp-gender; horizontal-stretch: 1; }
+                                        Seg { label: root.qp-lock ? "Gender (from the analyzer)" : "Gender"; options: ["Male", "Female", "Other"]; locked: [root.qp-lock && root.qp-gender != 0, root.qp-lock && root.qp-gender != 1, root.qp-lock && root.qp-gender != 2]; index <=> root.qp-gender; horizontal-stretch: 1; }
                                         Field { label: "Phone (optional)"; text <=> root.qp-phone; width: 200px; }
                                     }
                                     HorizontalLayout { alignment: start; Btn { text: "CREATE REPORT"; primary: true; tone: Theme.green; clicked => { root.mach-quick(); } } }
@@ -1875,6 +1882,10 @@ export component AppWindow inherits Window {
                                 }
                                 Field { label: "Size of the printed results, in % (100 = normal, from 70 to 200)"; text <=> root.s-size-pct; mono: true; numeric: true; }
                                 Seg { label: "High and low results"; options: ["High red, low blue", "Black bold"]; index <=> root.s-flagstyle; }
+                                Check { text: "Print the patient's details and QR code at the top of every page (not only the first)"; checked: root.s-repeatbox; toggled(v) => { root.s-repeatbox = v; } }
+                                Check { text: "Centre the test names (Complete Blood Count, Lipid Profile...) above their tables"; checked: root.s-centertests; toggled(v) => { root.s-centertests = v; } }
+                                Check { text: "Admin: do not ask for a password when a report is deleted (a reason is still asked)"; checked: root.s-delnopass; toggled(v) => { root.s-delnopass = v; } }
+                                Check { text: "Print the patient's address in the patient block (up to 2 lines)"; checked: root.s-showaddress; toggled(v) => { root.s-showaddress = v; } }
                                 Check { text: "Print the method under each test name (blood counts leave it out; a test can choose its own)"; checked: root.s-showmethod; toggled(v) => { root.s-showmethod = v; } }
                                 Check { text: "Print \"Approved by\" and the doctor's name at the end of the report"; checked: root.s-approvedby; toggled(v) => { root.s-approvedby = v; } }
                                 Text { text: "The end-of-report line and the signature print at the bottom of the last page. If only they would spill onto an extra page, LabDesk makes the text a little smaller by itself."; font-size: 11px; color: Theme.muted; wrap: word-wrap; }
@@ -2139,7 +2150,7 @@ export component AppWindow inherits Window {
                                                     Rectangle { height: 84px; background: Theme.paper; border-width: 1px; border-color: Theme.line;
                                                         TextEdit { x: 2px; y: 2px; width: parent.width - 4px; height: parent.height - 4px; text <=> root.fp-options; font-size: 13px; wrap: word-wrap; }
                                                     }
-                                                    Text { text: "To highlight a choice in yellow on the report, type {H} after it. Example: NOT SEEN, +, ++ {H}, +++ {H}"; font-size: 11px; color: Theme.muted; wrap: word-wrap; }
+                                                    Text { text: "Colour a choice on the report by typing a mark after it: {H} yellow, {R} red (critical), {B} bold only. Example: NOT SEEN, Trace {B}, + {H}, ++ {R}, +++ {R}"; font-size: 11px; color: Theme.muted; wrap: word-wrap; }
                                                 }
                                                 if root.fp-field == "Numeric" || root.fp-field == "Multiple ranges": VerticalLayout { spacing: 10px;
                                                     Micro { text: "RESULT RANGE"; font-size: 10px; }
@@ -2662,7 +2673,13 @@ export component AppWindow inherits Window {
                                         if p.kind == 1: Text { x: 16px; text: p.name; font-size: 13px; font-weight: 700; color: Theme.muted; vertical-alignment: center; }
                                         if p.kind == 0: HorizontalLayout {
                                             padding-left: 16px; padding-right: 16px; spacing: 12px;
-                                            Text { text: p.name + (p.formula ? "   (calculated)" : ""); horizontal-stretch: 1; font-size: 14px; color: Theme.ink; vertical-alignment: center; overflow: elide; }
+                                            Text { text: p.name + (p.formula ? "   (calculated)" : p.manual ? "   (typed by hand)" : ""); horizontal-stretch: 1; font-size: 14px; color: Theme.ink; vertical-alignment: center; overflow: elide; }
+                                            if p.calc && !p.locked: Rectangle {
+                                                width: 56px; y: 9px; height: 26px; border-radius: 4px; border-width: 1px; border-color: Theme.line;
+                                                background: calc-ta.has-hover ? Theme.hover : white;
+                                                Text { text: p.manual ? "AUTO" : "EDIT"; font-size: 11px; font-weight: 700; color: Theme.blue; horizontal-alignment: center; vertical-alignment: center; }
+                                                calc-ta := TouchArea { mouse-cursor: pointer; clicked => { root.calc-toggle(i); } }
+                                            }
                                             Rectangle {
                                                 width: 160px; y: 6px; height: 32px;
                                                 if p.choice: Pick {
