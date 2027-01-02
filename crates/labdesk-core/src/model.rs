@@ -336,11 +336,13 @@ pub struct Profile {
     pub center_test_names: bool,
     /// Admin choice: deleting a report does not ask for the password again.
     pub delete_without_password: bool,
+    /// How tests are laid out on paper: 0 flow on (default), 1 a new page for each department, 2 a new page for each test.
+    pub print_layout: u8,
 }
 impl Default for Profile {
     fn default() -> Self {
         Self { name: String::new(), address: String::new(), phone: String::new(), email: String::new(), signatory: String::new(),
-            qualification: String::new(), ending_line: "~~ End of report ~~".into(), top_mm: 42.0, bottom_mm: 28.0, left_mm: 15.0, right_mm: 15.0, header_design: 0, text_size: 100, flag_style: 0, show_approved_by: false, interpretations_on: false, interp_size: 100, show_method: true, show_patient_address: true, repeat_patient_box: true, center_test_names: true, delete_without_password: false }
+            qualification: String::new(), ending_line: "~~ End of report ~~".into(), top_mm: 42.0, bottom_mm: 28.0, left_mm: 15.0, right_mm: 15.0, header_design: 0, text_size: 100, flag_style: 0, show_approved_by: false, interpretations_on: false, interp_size: 100, show_method: true, show_patient_address: true, repeat_patient_box: true, center_test_names: true, delete_without_password: false, print_layout: 0 }
     }
 }
 

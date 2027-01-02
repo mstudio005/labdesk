@@ -635,7 +635,7 @@ export component AppWindow inherits Window {
     in property <string> terms-text;
     in-out property <bool> terms-ok: false;
     callback terms-accept(); callback terms-decline();
-    in-out property <bool> use-letterhead: true;
+    in-out property <bool> use-letterhead: true; in-out property <int> print-layout: 0; in-out property <int> s-printlayout: 0; in-out property <bool> qs-open: false;
     // Bills: header (lab name/letterhead) is OFF unless the lab turns it on; paper 0 = A4, 1 = 80 mm roll, 2 = 58 mm roll.
     in-out property <bool> bill-header: false;
     in-out property <int> bill-paper: 0;
@@ -1884,6 +1884,7 @@ export component AppWindow inherits Window {
                                 Seg { label: "High and low results"; options: ["High red, low blue", "Black bold"]; index <=> root.s-flagstyle; }
                                 Check { text: "Print the patient's details and QR code at the top of every page (not only the first)"; checked: root.s-repeatbox; toggled(v) => { root.s-repeatbox = v; } }
                                 Check { text: "Centre the test names (Complete Blood Count, Lipid Profile...) above their tables"; checked: root.s-centertests; toggled(v) => { root.s-centertests = v; } }
+                                Seg { label: "How tests are laid out when a report is printed (can be changed for one report in QUICK SETTINGS)"; options: ["Tests flow on", "New page per department", "New page per test"]; locked: [false, false, false]; index <=> root.s-printlayout; }
                                 Check { text: "Admin: do not ask for a password when a report is deleted (a reason is still asked)"; checked: root.s-delnopass; toggled(v) => { root.s-delnopass = v; } }
                                 Check { text: "Print the patient's address in the patient block (up to 2 lines)"; checked: root.s-showaddress; toggled(v) => { root.s-showaddress = v; } }
                                 Check { text: "Print the method under each test name (blood counts leave it out; a test can choose its own)"; checked: root.s-showmethod; toggled(v) => { root.s-showmethod = v; } }
@@ -2605,7 +2606,6 @@ export component AppWindow inherits Window {
                         spacing: 8px; height: 36px;
                         Btn { text: "SAVE"; enabled: root.r-can-save; clicked => { root.save-draft(); } }
                         if root.r-can-save || root.r-photos > 0: Btn { text: root.r-photos > 0 ? "PHOTOS (" + root.r-photos + ")" : "PHOTO / AI"; clicked => { root.ph-open(0); } }
-                        if root.r-has-quick: Btn { text: root.r-quick ? "SHOW ALL LINES" : "QUICK VIEW"; clicked => { root.toggle-quick(); } }
                         Btn { text: "APPROVE"; primary: true; tone: Theme.green; enabled: root.r-can-approve; clicked => { root.approve(); } }
                         if root.r-review == 0 && root.r-can-review: Btn { text: "HOLD"; tone: Theme.amber; clicked => { root.review-hold(); } }
                         if root.r-review == 0 && root.r-can-review: Btn { text: "REJECT"; tone: Theme.error; clicked => { root.review-reject(); } }
@@ -2628,17 +2628,32 @@ export component AppWindow inherits Window {
                     }
                     if !root.r-asking-reason: HorizontalLayout {
                         spacing: 8px; height: 36px;
-                        Btn { text: root.use-letterhead ? "LETTERHEAD: ON" : "LETTERHEAD: OFF"; tone: Theme.muted; clicked => { root.use-letterhead = !root.use-letterhead; } }
-                        Btn { text: root.bill-header ? "BILL HEADER: ON" : "BILL HEADER: OFF"; tone: Theme.muted; enabled: root.r-can-bill; clicked => { root.bill-header = !root.bill-header; root.bill-prefs-save(); } }
-                        Btn { text: root.bill-paper == 0 ? "BILL: NORMAL (A4)" : (root.bill-paper == 1 ? "BILL: THERMAL 80 MM" : "BILL: THERMAL 58 MM"); tone: Theme.muted; enabled: root.r-can-bill; clicked => { root.bill-paper = root.bill-paper == 2 ? 0 : root.bill-paper + 1; root.bill-prefs-save(); } }
-                        if root.r-can-pay: Btn { text: "RECEIVE PAYMENT"; primary: true; tone: Theme.green; clicked => { root.pay-open(); } }
-                        Btn { text: "PRINT BILL"; tone: Theme.blue; enabled: root.r-can-bill; clicked => { root.print-bill(); } }
-                        Btn { text: "BILL PDF"; primary: true; tone: Theme.blue; enabled: root.r-can-bill; clicked => { root.make-bill(); } }
                         Rectangle { horizontal-stretch: 1; }
                         Btn { text: "EMAIL"; tone: Theme.blue; enabled: root.r-can-print; clicked => { root.share-email(); } }
                         Btn { text: "WHATSAPP"; tone: Theme.green; enabled: root.r-can-print; clicked => { root.share-whatsapp(); } }
                         Btn { text: "PRINT REPORT"; tone: Theme.pink; enabled: root.r-can-print; clicked => { root.print-report(); } }
-                        Btn { text: "REPORT PDF"; primary: true; tone: Theme.pink; enabled: root.r-can-print; clicked => { root.make-report(); } }
+                        Btn { text: "PRINT PDF"; primary: true; tone: Theme.pink; enabled: root.r-can-print; clicked => { root.make-report(); } }
+                        Btn { text: root.qs-open ? "CLOSE QUICK SETTINGS" : "QUICK SETTINGS"; tone: Theme.muted; clicked => { root.qs-open = !root.qs-open; } }
+                    }
+                    if root.qs-open && !root.r-asking-reason: Rectangle {
+                        height: 150px; border-radius: 6px; border-width: 1px; border-color: Theme.line; background: Theme.paper;
+                        VerticalLayout { padding: 12px; spacing: 8px;
+                            Micro { text: "QUICK SETTINGS FOR THIS REPORT (the lab's defaults are in Settings)"; }
+                            HorizontalLayout { spacing: 8px; height: 36px;
+                                Btn { text: root.use-letterhead ? "LETTERHEAD: ON" : "LETTERHEAD: OFF"; tone: Theme.muted; clicked => { root.use-letterhead = !root.use-letterhead; } }
+                                Btn { text: root.print-layout == 0 ? "PRINT: TESTS FLOW ON" : (root.print-layout == 1 ? "PRINT: DEPARTMENT-WISE" : "PRINT: TEST-WISE"); tone: Theme.blue; clicked => { root.print-layout = root.print-layout == 2 ? 0 : root.print-layout + 1; } }
+                                if root.r-has-quick: Btn { text: root.r-quick ? "SHOW ALL LINES" : "QUICK VIEW"; tone: Theme.muted; clicked => { root.toggle-quick(); } }
+                                if root.r-can-pay: Btn { text: "RECEIVE PAYMENT"; primary: true; tone: Theme.green; clicked => { root.pay-open(); } }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                            HorizontalLayout { spacing: 8px; height: 36px;
+                                Btn { text: root.bill-header ? "BILL HEADER: ON" : "BILL HEADER: OFF"; tone: Theme.muted; enabled: root.r-can-bill; clicked => { root.bill-header = !root.bill-header; root.bill-prefs-save(); } }
+                                Btn { text: root.bill-paper == 0 ? "BILL: NORMAL (A4)" : (root.bill-paper == 1 ? "BILL: THERMAL 80 MM" : "BILL: THERMAL 58 MM"); tone: Theme.muted; enabled: root.r-can-bill; clicked => { root.bill-paper = root.bill-paper == 2 ? 0 : root.bill-paper + 1; root.bill-prefs-save(); } }
+                                Btn { text: "PRINT BILL"; tone: Theme.blue; enabled: root.r-can-bill; clicked => { root.print-bill(); } }
+                                Btn { text: "BILL PDF"; primary: true; tone: Theme.blue; enabled: root.r-can-bill; clicked => { root.make-bill(); } }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                        }
                     }
                     if root.r-lock-note != "": Text { text: root.r-lock-note; font-size: 12px; color: Theme.muted; }
                     if root.r-pay-text != "": Text { text: root.r-pay-text; font-size: 12px; color: Theme.muted; wrap: word-wrap; }

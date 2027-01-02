@@ -5,6 +5,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 ### Added
+- **Report screen is tidier:** the buttons are SAVE, PHOTO / AI, APPROVE, HOLD, REJECT, CORRECT, MARK DELIVERED, EMAIL, WHATSAPP, PRINT REPORT and PRINT PDF. Everything else (letterhead, bill header and paper, PRINT BILL, BILL PDF, RECEIVE PAYMENT, QUICK VIEW) is behind a new **QUICK SETTINGS** button.
+- **Print layout:** tests flow on (as before), a new page for each department, or a new page for each test. The lab's default is in Settings > Report paper; QUICK SETTINGS changes it for the report on screen only.
 - **Patient details and QR code on every page of a report**, so a second test (or any later page) carries them too. On by default; turn off in Settings > Report paper.
 - **Calculated values can be typed by hand, one line at a time:** each calculated line has an EDIT button (and AUTO to go back to the formula). Only that line of that report changes.
 - **Test names are centred** above their tables by default; Settings > Report paper can put them back at the left.

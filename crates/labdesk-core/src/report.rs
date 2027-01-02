@@ -412,7 +412,9 @@ fn build_at(input: &ReportInput, k: f32) -> Result<(Vec<Vec<Op>>, String, bool)>
         };
         let fresh_room = l.bottom - l.top - if l.header == Header::Text { 70.0 } else { 0.0 };
         let page_has_content = l.y > l.top + if l.header == Header::Text { 80.0 } else { 1.0 };
-        if printed_any && page_has_content && l.y + est > l.bottom && est <= fresh_room { l.new_page(); }
+        let dept_now = t.department.trim().to_uppercase();
+        let forced = printed_any && page_has_content && match p.print_layout { 2 => true, 1 => dept_now != last_dept, _ => false };
+        if forced || (printed_any && page_has_content && l.y + est > l.bottom && est <= fresh_room) { l.new_page(); }
         let dept_changed = t.department.trim().to_uppercase() != last_dept || l.y <= l.top + if l.header == Header::Text { 80.0 } else { 1.0 };
         // keep department + test name + column headings + first row together
         l.need(if graphs.is_some() { 340.0 * k } else if dept_changed { 92.0 * k } else { 70.0 * k });

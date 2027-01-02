@@ -730,6 +730,7 @@ impl Ctl {
         {
             let mut st = self.st.borrow_mut();
             st.manual_over.clear();
+            if let Ok(p) = st.store.profile() { self.ui().set_print_layout(p.print_layout as i32); }
             st.entries = o.tests.iter().flat_map(|t| t.results.iter().map(move |r| ((t.id, r.parameter_id.clone()), r.value.clone()))).collect();
             st.order = Some(o);
         }
@@ -1072,7 +1073,7 @@ impl Ctl {
         let lab_shown = if lab.trim().is_empty() { "our lab".to_string() } else { lab.trim().to_string() };
         let letterhead = self.ui().get_use_letterhead();
         let actor = self.actor();
-        let result = self.st.borrow_mut().store.report_pdf(&actor, o.id, letterhead);
+        let result = self.st.borrow_mut().store.report_pdf_layout(&actor, o.id, letterhead, Some(self.ui().get_print_layout() as u8));
         let pdf = match result { Ok(r) => r.pdf, Err(e) => return self.fail(e) };
         let stem = safe_name(&format!("{} {} {}", o.patient.patient_code, o.patient.first_name, o.patient.last_name));
         if let Err(m) = self.save_pdf(&stem, &pdf) { return self.toast(&m, true); }
@@ -1235,7 +1236,7 @@ impl Ctl {
         if crate::printing::whatsapp_url(&phone, &text).is_none() { return self.toast("This patient has no valid phone number. Use EDIT PATIENT to add it.", true) }
         let letterhead = self.ui().get_use_letterhead();
         let actor = self.actor();
-        let result = self.st.borrow_mut().store.report_pdf(&actor, o.id, letterhead);
+        let result = self.st.borrow_mut().store.report_pdf_layout(&actor, o.id, letterhead, Some(self.ui().get_print_layout() as u8));
         match result {
             Ok(r) => match self.save_pdf(&safe_name(&format!("{} {} {}", o.patient.patient_code, o.patient.first_name, o.patient.last_name)), &r.pdf) {
                 Ok(p) => {
@@ -1256,7 +1257,7 @@ impl Ctl {
         let id = match &self.st.borrow().order { Some(o) => o.id, None => return };
         let letterhead = self.ui().get_use_letterhead();
         let actor = self.actor();
-        let result = self.st.borrow_mut().store.report_pdf(&actor, id, letterhead);
+        let result = self.st.borrow_mut().store.report_pdf_layout(&actor, id, letterhead, Some(self.ui().get_print_layout() as u8));
         match result {
             Ok(r) => {
                 let (code, name) = { let st = self.st.borrow(); let o = st.order.as_ref().expect("order open"); (o.patient.patient_code.clone(), format!("{} {}", o.patient.first_name, o.patient.last_name)) };
@@ -1280,7 +1281,7 @@ impl Ctl {
         let st = self.st.borrow();
         let (p, lh, sig, n) = match (|| -> labdesk_core::Result<_> { Ok((st.store.profile()?, st.store.asset("letterhead")?, st.store.asset("signature")?, st.store.tests()?.len())) })() { Ok(v) => v, Err(_) => return };
         ui.set_s_name(p.name.as_str().into()); ui.set_s_address(p.address.as_str().into()); ui.set_s_phone(p.phone.as_str().into()); ui.set_s_email(p.email.as_str().into());
-        ui.set_s_signatory(p.signatory.as_str().into()); ui.set_s_qualification(p.qualification.as_str().into()); ui.set_s_design(p.header_design as i32); ui.set_s_flagstyle(p.flag_style.min(1) as i32); ui.set_s_approvedby(p.show_approved_by); ui.set_s_showmethod(p.show_method); ui.set_s_showaddress(p.show_patient_address); ui.set_s_repeatbox(p.repeat_patient_box); ui.set_s_centertests(p.center_test_names); ui.set_s_delnopass(p.delete_without_password); ui.set_interp_global(p.interpretations_on); ui.set_s_interp_pct(p.interp_size.to_string().into()); ui.set_s_size_pct(p.text_size.to_string().into());
+        ui.set_s_signatory(p.signatory.as_str().into()); ui.set_s_qualification(p.qualification.as_str().into()); ui.set_s_design(p.header_design as i32); ui.set_s_flagstyle(p.flag_style.min(1) as i32); ui.set_s_approvedby(p.show_approved_by); ui.set_s_showmethod(p.show_method); ui.set_s_showaddress(p.show_patient_address); ui.set_s_repeatbox(p.repeat_patient_box); ui.set_s_centertests(p.center_test_names); ui.set_s_delnopass(p.delete_without_password); ui.set_s_printlayout(p.print_layout as i32); ui.set_print_layout(p.print_layout as i32); ui.set_interp_global(p.interpretations_on); ui.set_s_interp_pct(p.interp_size.to_string().into()); ui.set_s_size_pct(p.text_size.to_string().into());
         let mm = |v: f32| if v.fract() == 0.0 { format!("{}", v as i32) } else { format!("{v}") };
         ui.set_s_top(mm(p.top_mm).into()); ui.set_s_bottom(mm(p.bottom_mm).into()); ui.set_s_left(mm(p.left_mm).into()); ui.set_s_right(mm(p.right_mm).into());
         ui.set_has_letterhead(lh.is_some()); ui.set_has_signature(sig.is_some());
@@ -1310,7 +1311,7 @@ impl Ctl {
         };
         let existing = match self.st.borrow().store.profile() { Ok(p) => p, Err(e) => return self.fail(e) };
         let p = Profile { name: ui.get_s_name().into(), address: ui.get_s_address().into(), phone: ui.get_s_phone().into(), email: ui.get_s_email().into(),
-            signatory: ui.get_s_signatory().into(), qualification: ui.get_s_qualification().into(), top_mm: top, bottom_mm: bottom, left_mm: left, right_mm: right, text_size: ui.get_s_size_pct().trim().parse::<u16>().map_or(100, |v| v.clamp(70, 200)) as u8, flag_style: ui.get_s_flagstyle().clamp(0, 1) as u8, show_approved_by: ui.get_s_approvedby(), show_method: ui.get_s_showmethod(), show_patient_address: ui.get_s_showaddress(), repeat_patient_box: ui.get_s_repeatbox(), center_test_names: ui.get_s_centertests(), delete_without_password: ui.get_s_delnopass(), interp_size: ui.get_s_interp_pct().trim().parse::<u16>().map_or(100, |v| v.clamp(60, 180)), ..existing };
+            signatory: ui.get_s_signatory().into(), qualification: ui.get_s_qualification().into(), top_mm: top, bottom_mm: bottom, left_mm: left, right_mm: right, text_size: ui.get_s_size_pct().trim().parse::<u16>().map_or(100, |v| v.clamp(70, 200)) as u8, flag_style: ui.get_s_flagstyle().clamp(0, 1) as u8, show_approved_by: ui.get_s_approvedby(), show_method: ui.get_s_showmethod(), show_patient_address: ui.get_s_showaddress(), repeat_patient_box: ui.get_s_repeatbox(), center_test_names: ui.get_s_centertests(), delete_without_password: ui.get_s_delnopass(), print_layout: ui.get_s_printlayout().clamp(0, 2) as u8, interp_size: ui.get_s_interp_pct().trim().parse::<u16>().map_or(100, |v| v.clamp(60, 180)), ..existing };
         let actor = self.actor();
         let result = self.st.borrow_mut().store.save_profile(&actor, &p);
         match result { Ok(()) => { self.toast("Saved", false); self.refresh_home(); } Err(e) => self.fail(e) }

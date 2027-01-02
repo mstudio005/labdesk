@@ -698,10 +698,15 @@ impl Store {
     /// uploaded letterhead (or a simple text header if none was uploaded); false leaves the top
     /// and bottom margins blank for pre-printed paper.
     pub fn report_pdf(&mut self, actor: &Actor, order_id: i64, letterhead: bool) -> Result<crate::report::Rendered> {
+        self.report_pdf_layout(actor, order_id, letterhead, None)
+    }
+    /// The same, with the page layout chosen for this print (0 flow on, 1 page per department, 2 page per test); `None` uses the lab's setting.
+    pub fn report_pdf_layout(&mut self, actor: &Actor, order_id: i64, letterhead: bool, layout: Option<u8>) -> Result<crate::report::Rendered> {
         let order = self.order(order_id)?;
         check(order.deleted_at.is_none(), "This report was deleted. Restore it first.")?;
         check(order.tests.iter().any(|t| t.is_approved()), "Approve at least one test before printing a report")?;
-        let profile = self.profile()?;
+        let mut profile = self.profile()?;
+        if let Some(l) = layout { profile.print_layout = l.min(2); }
         let (lh, sig) = (self.asset("letterhead")?, self.asset("signature")?);
         let out = crate::report::render(&crate::report::ReportInput { order: &order, profile: &profile, letterhead: lh.as_deref(), signature: sig.as_deref(), use_letterhead: letterhead })?;
         audit(&self.conn, actor, "report_pdf", "order", order_id, json!({ "pages": out.pages }))?;

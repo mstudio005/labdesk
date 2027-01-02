@@ -301,3 +301,17 @@ fn a_calculated_line_prints_the_method_calculated_and_a_test_can_repeat_the_pati
     assert_eq!(two.pages, 2);
     if let Ok(p) = std::env::var("LABDESK_TEST_PDF") { std::fs::write(p, &two.pdf).unwrap(); }
 }
+
+#[test]
+fn print_layout_starts_a_new_page_per_test_or_per_department() {
+    let mut o = sample_order();
+    let (mut a, mut b, mut c) = (big_test(1, "Sugar", 3, false), big_test(2, "Urea", 3, false), big_test(3, "Urine", 3, false));
+    a.department = "BIOCHEMISTRY".into(); b.department = "BIOCHEMISTRY".into(); c.department = "CLINICAL PATHOLOGY".into();
+    o.tests = vec![a, b, c];
+    let mut pr = profile();
+    let pages = |pr: &labdesk_core::model::Profile, o: &_| render(&ReportInput { order: o, profile: pr, letterhead: None, signature: None, use_letterhead: true }).unwrap().pages;
+    pr.print_layout = 0; assert_eq!(pages(&pr, &o), 1, "small tests flow onto one page");
+    pr.print_layout = 1; assert_eq!(pages(&pr, &o), 2, "a new page when the department changes");
+    pr.print_layout = 2; assert_eq!(pages(&pr, &o), 3, "a new page for every test");
+    assert_eq!(labdesk_core::model::Profile::default().print_layout, 0);
+}
